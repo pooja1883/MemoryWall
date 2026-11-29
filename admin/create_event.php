@@ -136,6 +136,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'raw_qr_token' => $rawQrToken,
                     'raw_slideshow_token' => $rawSlideshowToken,
                     'visitor_qr_link' => $visitorQrLink,
+                    'slideshow_link' => mw_build_slideshow_url($rawSlideshowToken),
                 ];
 
                 header('Location: create_event.php?created=1');

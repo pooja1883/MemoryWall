@@ -34,6 +34,7 @@ function mw_render_visitor_access_panel(
     $title = (string) ($eventData['title'] ?? '');
     $status = (string) ($eventData['status'] ?? '');
     $visitorLink = (string) ($eventData['visitor_qr_link'] ?? '');
+    $slideshowLink = (string) ($eventData['slideshow_link'] ?? '');
     $rawQrToken = (string) ($eventData['raw_qr_token'] ?? '');
     $rawSlideshowToken = (string) ($eventData['raw_slideshow_token'] ?? '');
 
@@ -167,6 +168,12 @@ function mw_render_visitor_access_panel(
         <div class="token-box">
           <strong>Raw Slideshow Access Token (Shown Once):</strong><br>
           <code><?php echo mw_escape($rawSlideshowToken); ?></code>
+          <?php if ($slideshowLink !== ''): ?>
+            <div style="margin-top:8px;">
+              <strong>Live Slideshow Display Link:</strong><br>
+              <a href="<?php echo mw_escape($slideshowLink); ?>" target="_blank" rel="noopener"><?php echo mw_escape($slideshowLink); ?></a>
+            </div>
+          <?php endif; ?>
         </div>
       <?php endif; ?>
     </section>

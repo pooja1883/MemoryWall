@@ -94,6 +94,20 @@ function mw_build_visitor_qr_url(string $rawQrToken): string
 }
 
 /**
+ * Builds the live slideshow display URL for a raw 64-char hex slideshow token using the canonical base URL.
+ */
+function mw_build_slideshow_url(string $rawSlideshowToken): string
+{
+    $normalizedToken = strtolower(trim($rawSlideshowToken));
+    if (preg_match('/^[0-9a-f]{64}$/', $normalizedToken) !== 1) {
+        throw new InvalidArgumentException('Invalid raw slideshow access token format.');
+    }
+
+    $baseUrl = mw_get_canonical_base_url();
+    return $baseUrl . '/slideshow/index.php?token=' . rawurlencode($normalizedToken);
+}
+
+/**
  * Strictly parses an optional UTC datetime input without silent PHP date normalization.
  * Accepts ISO-like `YYYY-MM-DDTHH:MM`, `YYYY-MM-DDTHH:MM:SS`, `YYYY-MM-DD HH:MM`, or `YYYY-MM-DD HH:MM:SS`
  * representing UTC timestamps.

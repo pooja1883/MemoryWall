@@ -299,10 +299,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   <div class="container">
     <header class="topbar">
       <p class="greeting">Welcome, <?php echo mw_escape($displayName); ?></p>
-      <form method="post" action="logout.php">
-        <?php echo mw_csrf_input(); ?>
-        <button type="submit" class="btn-logout">Log Out</button>
-      </form>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <a href="my_photos.php" style="padding:8px 14px;background:#ffffff;color:#2563eb;border:1px solid #d1d5db;border-radius:7px;text-decoration:none;font-size:0.88rem;font-weight:600;">My Photos &amp; Consent</a>
+        <form method="post" action="logout.php">
+          <?php echo mw_csrf_input(); ?>
+          <button type="submit" class="btn-logout">Log Out</button>
+        </form>
+      </div>
     </header>
 
     <main class="card">

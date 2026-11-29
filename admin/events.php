@@ -13,16 +13,21 @@ $adminUsername = isset($_SESSION['mw_admin_username']) && is_string($_SESSION['m
 $errors = [];
 $notice = '';
 $regeneratedQrFlash = null;
+$regeneratedSlideshowFlash = null;
 
 if (!empty($_SESSION['mw_admin_events_notice']) && is_string($_SESSION['mw_admin_events_notice'])) {
     $notice = $_SESSION['mw_admin_events_notice'];
     unset($_SESSION['mw_admin_events_notice']);
 }
 
-// Consume one-time flash result from PRG redirect after QR regeneration (never persisted to DB or logs)
+// Consume one-time flash results from PRG redirects (never persisted to DB or logs)
 if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !empty($_SESSION['mw_admin_regenerated_qr_flash']) && is_array($_SESSION['mw_admin_regenerated_qr_flash'])) {
     $regeneratedQrFlash = $_SESSION['mw_admin_regenerated_qr_flash'];
     unset($_SESSION['mw_admin_regenerated_qr_flash']);
+}
+if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !empty($_SESSION['mw_admin_regenerated_slideshow_flash']) && is_array($_SESSION['mw_admin_regenerated_slideshow_flash'])) {
+    $regeneratedSlideshowFlash = $_SESSION['mw_admin_regenerated_slideshow_flash'];
+    unset($_SESSION['mw_admin_regenerated_slideshow_flash']);
 }
 
 $qrRenderError = '';
@@ -133,13 +138,72 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'chang
             }
         }
     }
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'regenerate_slideshow_token') {
+    $csrfToken = isset($_POST['csrf_token']) && is_string($_POST['csrf_token']) ? $_POST['csrf_token'] : null;
+    if (!mw_verify_csrf_token($csrfToken)) {
+        $errors[] = 'Your session expired or the security token was invalid. Please try again.';
+    } else {
+        $eventId = mw_parse_positive_int($_POST['event_id'] ?? null);
+        if ($eventId === null) {
+            $errors[] = 'Invalid event ID.';
+        } else {
+            $regenSlidePayload = null;
+            try {
+                $rawSlideshowToken = mw_generate_random_token();
+                $slideshowTokenHash = mw_sha256_hex($rawSlideshowToken);
+                $slideshowLink = mw_build_slideshow_url($rawSlideshowToken);
+
+                $pdo = mw_get_pdo();
+                $pdo->beginTransaction();
+
+                $lockStmt = $pdo->prepare('SELECT id, title, status FROM events WHERE id = :id LIMIT 1 FOR UPDATE');
+                $lockStmt->execute([':id' => $eventId]);
+                $eventRow = $lockStmt->fetch();
+
+                if (!is_array($eventRow)) {
+                    $pdo->rollBack();
+                    $errors[] = 'Event not found.';
+                } else {
+                    $updStmt = $pdo->prepare('UPDATE events SET slideshow_token_hash = :slideshow_token_hash WHERE id = :id');
+                    $updStmt->execute([
+                        ':slideshow_token_hash' => $slideshowTokenHash,
+                        ':id' => $eventId,
+                    ]);
+                    $pdo->commit();
+
+                    $regenSlidePayload = [
+                        'id' => (int) $eventRow['id'],
+                        'title' => (string) $eventRow['title'],
+                        'status' => (string) $eventRow['status'],
+                        'raw_slideshow_token' => $rawSlideshowToken,
+                        'slideshow_link' => $slideshowLink,
+                    ];
+                }
+            } catch (Throwable $e) {
+                if (isset($pdo) && $pdo instanceof PDO && $pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                error_log('[MemoryWall Admin Events] Slideshow token regeneration failed.');
+                $errors[] = 'Unable to regenerate the slideshow display link right now.';
+                $regenSlidePayload = null;
+            }
+
+            if (is_array($regenSlidePayload)) {
+                $_SESSION['mw_admin_regenerated_slideshow_flash'] = $regenSlidePayload;
+                header('Location: events.php?slideshow_regenerated=1');
+                exit;
+            }
+        }
+    }
 }
 
 $eventsList = [];
+$pendingDeletionCount = 0;
 try {
     $pdo = mw_get_pdo();
     $listStmt = $pdo->query(
-        'SELECT e.id, e.title, e.status, e.starts_at, e.ends_at, s.slide_duration_seconds
+        'SELECT e.id, e.title, e.status, e.starts_at, e.ends_at, s.slide_duration_seconds,
+                (SELECT COUNT(*) FROM event_photo_associations epa WHERE epa.event_id = e.id) AS photo_count
          FROM events e
          LEFT JOIN slideshow_settings s ON s.event_id = e.id
          ORDER BY e.id DESC'
@@ -148,6 +212,7 @@ try {
     if (is_array($rows)) {
         $eventsList = $rows;
     }
+    $pendingDeletionCount = (int) $pdo->query("SELECT COUNT(*) FROM photos WHERE deletion_status = 'pending'")->fetchColumn();
 } catch (Throwable $e) {
     error_log('[MemoryWall Admin Events] Failed loading events.');
     $errors[] = 'Unable to load events right now.';
@@ -318,6 +383,7 @@ try {
       <p class="topbar-title">Admin: <?php echo mw_escape($adminUsername); ?></p>
       <div class="topbar-actions">
         <a href="create_event.php" class="btn-primary-sm">+ Create Event</a>
+        <a href="deletion_requests.php" class="link-btn">Deletion Requests (<?php echo $pendingDeletionCount; ?>)</a>
         <a href="../index.php" class="link-btn">Home</a>
         <form method="post" action="logout.php">
           <?php echo mw_csrf_input(); ?>
@@ -341,6 +407,41 @@ try {
           ]
       );
       ?>
+    <?php endif; ?>
+
+    <?php if (is_array($regeneratedSlideshowFlash)): ?>
+      <section class="card" aria-label="Regenerated Slideshow Link">
+        <div class="alert-success" role="status">
+          <strong>New Slideshow Display Link Generated:</strong>
+          <?php echo mw_escape((string) ($regeneratedSlideshowFlash['title'] ?? '')); ?>
+          (ID #<?php echo (int) ($regeneratedSlideshowFlash['id'] ?? 0); ?>, Status: <strong><?php echo mw_escape((string) ($regeneratedSlideshowFlash['status'] ?? '')); ?></strong>).
+          <div style="margin-top:6px;font-size:0.86rem;">
+            Any previous slideshow display link or active display session for this event has been invalidated.
+          </div>
+        </div>
+        <div class="alert-warn" role="note" style="margin-top:0;">
+          <strong>Shown Once for Security:</strong> Copy or open this slideshow link now — only the SHA-256 hash is stored in the database.
+        </div>
+        <div class="token-box">
+          <strong>Live Slideshow Display Link:</strong>
+          <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <input
+              type="text"
+              id="mw-slideshow-link-input"
+              value="<?php echo mw_escape((string) ($regeneratedSlideshowFlash['slideshow_link'] ?? '')); ?>"
+              readonly
+              aria-label="Live Slideshow Display Link"
+              style="flex:1 1 280px;padding:8px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:0.86rem;background:#ffffff;color:#111827;"
+              onclick="this.select();"
+            >
+            <a href="<?php echo mw_escape((string) ($regeneratedSlideshowFlash['slideshow_link'] ?? '')); ?>" target="_blank" rel="noopener" class="link-btn">Open Slideshow</a>
+          </div>
+          <div style="margin-top:8px;">
+            <strong>Raw Slideshow Token (Shown Once):</strong>
+            <code><?php echo mw_escape((string) ($regeneratedSlideshowFlash['raw_slideshow_token'] ?? '')); ?></code>
+          </div>
+        </div>
+      </section>
     <?php endif; ?>
 
     <main class="card">
@@ -403,6 +504,7 @@ try {
                 </td>
                 <td>
                   <div class="actions-cell">
+                    <a href="event_photos.php?event_id=<?php echo $eid; ?>" class="link-btn">Photos (<?php echo (int) ($ev['photo_count'] ?? 0); ?>)</a>
                     <a href="edit_event.php?id=<?php echo $eid; ?>" class="link-btn">Edit Details</a>
                     <form
                       method="post"
@@ -413,6 +515,16 @@ try {
                       <input type="hidden" name="action" value="regenerate_qr_token">
                       <input type="hidden" name="event_id" value="<?php echo $eid; ?>">
                       <button type="submit" class="sm-btn-secondary">Regenerate Link &amp; QR</button>
+                    </form>
+                    <form
+                      method="post"
+                      action="events.php"
+                      onsubmit="return confirm('Generate a new slideshow display link for this event?\n\nAny previous slideshow link or active display session will stop working immediately, and the new link will be displayed only once.');"
+                    >
+                      <?php echo mw_csrf_input(); ?>
+                      <input type="hidden" name="action" value="regenerate_slideshow_token">
+                      <input type="hidden" name="event_id" value="<?php echo $eid; ?>">
+                      <button type="submit" class="sm-btn-secondary">Regenerate Slideshow Link</button>
                     </form>
                   </div>
                 </td>

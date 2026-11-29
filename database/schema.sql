@@ -82,10 +82,14 @@ CREATE TABLE IF NOT EXISTS `photos` (
   `storage_key` VARCHAR(255) NOT NULL,
   `mime_type` VARCHAR(100) NOT NULL,
   `file_size_bytes` BIGINT UNSIGNED NOT NULL,
+  `deletion_status` ENUM('none', 'pending', 'deleted') NOT NULL DEFAULT 'none',
+  `deletion_requested_at` DATETIME(6) NULL DEFAULT NULL,
+  `deleted_at` DATETIME(6) NULL DEFAULT NULL,
   `created_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_photos_storage_key` (`storage_key`),
   KEY `idx_photos_visitor_id` (`visitor_id`),
+  KEY `idx_photos_deletion_status` (`deletion_status`),
   CONSTRAINT `fk_photos_visitor`
     FOREIGN KEY (`visitor_id`) REFERENCES `visitors` (`id`)
     ON DELETE CASCADE

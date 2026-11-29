@@ -1542,6 +1542,7 @@ $batchNonce = bin2hex(random_bytes(6));
       <p class="topbar-title">Visitor: <?php echo mw_escape($displayName); ?></p>
       <div class="topbar-actions">
         <a href="dashboard.php" class="link-btn">Dashboard</a>
+        <a href="my_photos.php" class="link-btn">My Photos &amp; Consent</a>
         <form method="post" action="logout.php">
           <?php echo mw_csrf_input(); ?>
           <button type="submit" class="btn-logout">Log Out</button>
