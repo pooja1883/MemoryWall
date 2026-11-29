@@ -112,3 +112,9 @@ C:\xampp\php\php.exe tests/qr_persistence_test.php
 C:\xampp\php\php.exe tests/phase6_integration_security_test.php
 ```
 For detailed manual checks and recorded results, see [docs/MANUAL_TESTING.md](docs/MANUAL_TESTING.md). Further system details are in [ARCHITECTURE.md](ARCHITECTURE.md), [ASSUMPTIONS.md](ASSUMPTIONS.md), and [AI_LOG.md](AI_LOG.md).
+
+## Deployment & Final Submission
+
+- Production Linux VPS deployment runbook: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
+- Production Apache VirtualHost template: [deploy/apache-memorywall.conf.example](deploy/apache-memorywall.conf.example)
+- Live demonstration sequence and submission checklist: [docs/DEMO_AND_SUBMISSION.md](docs/DEMO_AND_SUBMISSION.md)

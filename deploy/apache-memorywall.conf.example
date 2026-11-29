@@ -1,0 +1,52 @@
+# MemoryWall Production Apache VirtualHost Example (Ubuntu / Debian Linux VPS)
+# Replace YOUR_DOMAIN, certificate paths, and YOUR_64_CHAR_HEX_KEY directly on the server.
+# Never commit real secret keys or certificates to Git.
+
+<VirtualHost *:80>
+    ServerName YOUR_DOMAIN
+    Redirect permanent / https://YOUR_DOMAIN/
+</VirtualHost>
+
+<IfModule mod_ssl.c>
+<VirtualHost *:443>
+    ServerName YOUR_DOMAIN
+    DocumentRoot /var/www/MemoryWall
+
+    # Production environment & path configuration (kept outside repo and database)
+    SetEnv MEMORYWALL_APP_ENV production
+    SetEnv MEMORYWALL_APP_BASE_URL https://YOUR_DOMAIN
+    SetEnv MEMORYWALL_ENABLE_WEB_TESTS 0
+    SetEnv MEMORYWALL_PRIVATE_STORAGE_PATH /var/lib/storage_private/MemoryWall
+    SetEnv MEMORYWALL_TOKEN_ENCRYPTION_KEY YOUR_64_CHAR_HEX_KEY
+
+    <Directory /var/www/MemoryWall>
+        Options -Indexes +FollowSymLinks
+        AllowOverride All
+        Require all granted
+    </Directory>
+
+    # Defense-in-depth PHP hardening for production
+    <IfModule mod_php.c>
+        php_admin_flag display_errors Off
+        php_admin_flag display_startup_errors Off
+        php_admin_flag log_errors On
+        php_admin_value upload_max_filesize 16M
+        php_admin_value post_max_size 48M
+    </IfModule>
+
+    # Security response headers
+    <IfModule mod_headers.c>
+        Header always set X-Frame-Options "SAMEORIGIN"
+        Header always set X-Content-Type-Options "nosniff"
+        Header always set Referrer-Policy "strict-origin-when-cross-origin"
+        Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    </IfModule>
+
+    ErrorLog ${APACHE_LOG_DIR}/memorywall-error.log
+    CustomLog ${APACHE_LOG_DIR}/memorywall-access.log combined
+
+    SSLEngine on
+    SSLCertificateFile /etc/letsencrypt/live/YOUR_DOMAIN/fullchain.pem
+    SSLCertificateKeyFile /etc/letsencrypt/live/YOUR_DOMAIN/privkey.pem
+</VirtualHost>
+</IfModule>

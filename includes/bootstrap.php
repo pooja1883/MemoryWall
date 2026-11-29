@@ -10,6 +10,7 @@ declare(strict_types=1);
 // Safe default runtime error handling (do not leak raw errors in browser)
 ini_set('display_errors', '0');
 ini_set('display_startup_errors', '0');
+ini_set('log_errors', '1');
 error_reporting(E_ALL);
 
 if (date_default_timezone_get() !== 'UTC') {
