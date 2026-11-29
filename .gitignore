@@ -1,0 +1,7 @@
+# Local configuration and secrets
+.env
+/config/db.local.php
+
+# Runtime logs and temporary files
+*.log
+/tmp/
