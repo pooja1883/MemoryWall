@@ -94,6 +94,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'chang
             try {
                 $rawQrToken = mw_generate_random_token();
                 $qrTokenHash = mw_sha256_hex($rawQrToken);
+                $qrTokenEncrypted = mw_encrypt_event_token($rawQrToken, $qrTokenHash);
                 $visitorQrLink = mw_build_visitor_qr_url($rawQrToken);
 
                 $pdo = mw_get_pdo();
@@ -107,9 +108,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'chang
                     $pdo->rollBack();
                     $errors[] = 'Event not found.';
                 } else {
-                    $updStmt = $pdo->prepare('UPDATE events SET qr_token_hash = :qr_token_hash WHERE id = :id');
+                    $updStmt = $pdo->prepare(
+                        'UPDATE events
+                         SET qr_token_hash = :qr_token_hash,
+                             qr_token_encrypted = :qr_token_encrypted
+                         WHERE id = :id'
+                    );
                     $updStmt->execute([
                         ':qr_token_hash' => $qrTokenHash,
+                        ':qr_token_encrypted' => $qrTokenEncrypted,
                         ':id' => $eventId,
                     ]);
                     $pdo->commit();
@@ -449,7 +456,7 @@ try {
       <p class="subtitle">Update event details or change lifecycle status (<strong>draft</strong>, <strong>active</strong>, <strong>paused</strong>, <strong>ended</strong>). Timestamps are stored and displayed in <strong>UTC</strong>.</p>
 
       <div class="alert-info" role="note">
-        <strong>About Visitor Links &amp; QR Codes:</strong> For security, MemoryWall stores only a one-way SHA-256 hash of each event's visitor QR token. Existing links and QR codes cannot be viewed again once you leave the creation screen. If you need a visitor link or QR code for an existing event, use <strong>Regenerate Link &amp; QR</strong> — this immediately invalidates the previous link and QR code and displays the new one once.
+        <strong>About Visitor Links &amp; QR Codes:</strong> Visitor access links and QR codes are encrypted at rest and stay available when you reopen an event. Click <strong>View Link &amp; QR</strong> on any event to view or copy its saved visitor link and QR code. Only click <strong>Regenerate Link &amp; QR</strong> if you intentionally want to replace an existing link and invalidate the previous one.
       </div>
 
       <?php if ($notice !== ''): ?>
@@ -504,6 +511,7 @@ try {
                 </td>
                 <td>
                   <div class="actions-cell">
+                    <a href="edit_event.php?id=<?php echo $eid; ?>#visitor-qr" class="link-btn">View Link &amp; QR</a>
                     <a href="event_photos.php?event_id=<?php echo $eid; ?>" class="link-btn">Photos (<?php echo (int) ($ev['photo_count'] ?? 0); ?>)</a>
                     <a href="edit_event.php?id=<?php echo $eid; ?>" class="link-btn">Edit Details</a>
                     <form

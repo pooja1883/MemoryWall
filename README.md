@@ -27,6 +27,7 @@ MemoryWall is an event photo-sharing web application built with PHP, MySQL (PDO)
    * `photos`
    * `temp`
    * `quarantine`
+2. *(Optional)* Set `MEMORYWALL_TOKEN_ENCRYPTION_KEY` (64-char hex or `base64:...`) in your environment or `'token_encryption_key'` in `config/app.local.php`. If unset locally, `includes/token_crypto.php` automatically creates and uses `<private_storage_root>/keys/token_encryption.key` outside the repository and web root to encrypt recoverable event QR access tokens with AES-256-GCM.
 
 ### 5. Provision Initial Admin Account (CLI)
 There is no public web setup page for administrator accounts. Run the CLI script and enter/confirm the password interactively when prompted (never pass passwords as command-line arguments):
@@ -37,7 +38,7 @@ The script suppresses echo where supported (including Windows XAMPP CLI via Powe
 
 ## Implemented Phase 4 Features
 * **Visitor Authentication & Dashboard:** Visitor registration (`visitor/register.php`), login (`visitor/login.php`), logout (`visitor/logout.php`), dashboard (`visitor/dashboard.php`), and automatic or manual QR entry token verification for active events (preserving scanned QR tokens across login/registration redirects).
-* **Admin Authentication & Event Management:** Separate admin login (`admin/login.php`), logout (`admin/logout.php`), event creation (`admin/create_event.php`) using Post/Redirect/Get (PRG) with default `10`-second `slideshow_settings` in a single transaction plus one-time visitor link, copy-link control, and scannable QR SVG display; event status switching (`draft`, `active`, `paused`, `ended`) and explicit one-time visitor link & QR token regeneration in `admin/events.php`; and event editing (`admin/edit_event.php`) with strict UTC date/time validation.
+* **Admin Authentication & Event Management:** Separate admin login (`admin/login.php`), logout (`admin/logout.php`), event creation (`admin/create_event.php`) using Post/Redirect/Get (PRG) with default `10`-second `slideshow_settings` in a single transaction plus AES-256-GCM encrypted QR token persistence, copy-link control, and scannable QR SVG display; event status switching (`draft`, `active`, `paused`, `ended`), `View Link & QR`, and explicit visitor/slideshow token regeneration in `admin/events.php` and `admin/edit_event.php` (automatically displaying the saved original visitor link & QR code when reopening an event); and strict UTC date/time validation.
 * **Photo Upload & Concurrency Controls:** Active-event photo upload (`visitor/upload.php`) with server-side file validation, private storage outside web root, per-event consent, content-hash checks, item leases, terminal batch immutability, and idempotent retries.
 
 ## Database Schema & Migrations

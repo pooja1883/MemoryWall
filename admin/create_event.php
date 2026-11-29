@@ -86,13 +86,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             try {
                 $visitorQrLink = mw_build_visitor_qr_url($rawQrToken);
+                $qrTokenEncrypted = mw_encrypt_event_token($rawQrToken, $qrTokenHash);
 
                 $pdo = mw_get_pdo();
                 $pdo->beginTransaction();
 
                 $insEventStmt = $pdo->prepare(
-                    'INSERT INTO events (title, status, starts_at, ends_at, qr_token_hash, slideshow_token_hash)
-                     VALUES (:title, :status, :starts_at, :ends_at, :qr_token_hash, :slideshow_token_hash)'
+                    'INSERT INTO events (title, status, starts_at, ends_at, qr_token_hash, qr_token_encrypted, slideshow_token_hash)
+                     VALUES (:title, :status, :starts_at, :ends_at, :qr_token_hash, :qr_token_encrypted, :slideshow_token_hash)'
                 );
                 $insEventStmt->execute([
                     ':title' => $titleInput,
@@ -100,6 +101,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ':starts_at' => is_string($parsedStartsAt) ? $parsedStartsAt : null,
                     ':ends_at' => is_string($parsedEndsAt) ? $parsedEndsAt : null,
                     ':qr_token_hash' => $qrTokenHash,
+                    ':qr_token_encrypted' => $qrTokenEncrypted,
                     ':slideshow_token_hash' => $slideshowTokenHash,
                 ]);
 
@@ -225,6 +227,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       padding: 12px 14px;
       margin-bottom: 16px;
       font-size: 0.9rem;
+    }
+    .alert-info {
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      color: #1e40af;
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin-bottom: 16px;
+      font-size: 0.88rem;
+      line-height: 1.45;
     }
     .alert-success {
       background: #f0fdf4;

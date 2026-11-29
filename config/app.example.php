@@ -9,4 +9,6 @@ declare(strict_types=1);
  */
 return [
     'base_url' => 'http://localhost/MemoryWall',
+    // Optional 64-char hex key for AES-256-GCM encrypted QR token storage (never commit real keys):
+    // 'token_encryption_key' => 'YOUR_64_CHAR_HEX_KEY',
 ];

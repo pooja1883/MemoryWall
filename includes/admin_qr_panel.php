@@ -40,7 +40,9 @@ function mw_render_visitor_access_panel(
 
     $bannerHeading = (string) ($options['banner_heading'] ?? 'Event Ready');
     $bannerNote = (string) ($options['banner_note'] ?? '');
+    $showBanner = !array_key_exists('show_banner', $options) || !empty($options['show_banner']);
     $showSchedule = !empty($options['show_schedule']);
+    $showRawQrToken = !array_key_exists('show_raw_qr_token', $options) || !empty($options['show_raw_qr_token']);
     $showSlideshowToken = !empty($options['show_slideshow_token']) && $rawSlideshowToken !== '';
     $fallbackDetailsUrl = (string) ($options['fallback_details_url'] ?? '');
 
@@ -63,31 +65,35 @@ function mw_render_visitor_access_panel(
 
     ob_start();
     ?>
-    <section class="card" aria-label="Visitor Access Link and QR Code">
-      <div class="alert-success" role="status">
-        <strong><?php echo mw_escape($bannerHeading); ?>:</strong>
-        <?php echo mw_escape($title); ?>
-        (ID #<?php echo $eventId; ?>,
-        Status: <strong><?php echo mw_escape($status); ?></strong><?php
-        if ($showSchedule && isset($eventData['slide_duration_seconds'])) {
-            echo ', Default Slideshow Duration: ' . (int) $eventData['slide_duration_seconds'] . 's';
-        }
-        ?>).
-        <?php if ($showSchedule): ?>
-          <div style="margin-top:6px;font-size:0.84rem;">
-            Start: <?php echo mw_escape((string) ($eventData['starts_at_display'] ?? 'Not set')); ?>
-            &middot; End: <?php echo mw_escape((string) ($eventData['ends_at_display'] ?? 'Not set')); ?>
-          </div>
-        <?php endif; ?>
-        <?php if ($bannerNote !== ''): ?>
-          <div style="margin-top:6px;font-size:0.86rem;">
-            <?php echo mw_escape($bannerNote); ?>
-          </div>
-        <?php endif; ?>
-      </div>
+    <section class="card" id="visitor-qr" aria-label="Visitor Access Link and QR Code">
+      <?php if ($showBanner): ?>
+        <div class="alert-success" role="status">
+          <strong><?php echo mw_escape($bannerHeading); ?>:</strong>
+          <?php echo mw_escape($title); ?>
+          (ID #<?php echo $eventId; ?>,
+          Status: <strong><?php echo mw_escape($status); ?></strong><?php
+          if ($showSchedule && isset($eventData['slide_duration_seconds'])) {
+              echo ', Default Slideshow Duration: ' . (int) $eventData['slide_duration_seconds'] . 's';
+          }
+          ?>).
+          <?php if ($showSchedule): ?>
+            <div style="margin-top:6px;font-size:0.84rem;">
+              Start: <?php echo mw_escape((string) ($eventData['starts_at_display'] ?? 'Not set')); ?>
+              &middot; End: <?php echo mw_escape((string) ($eventData['ends_at_display'] ?? 'Not set')); ?>
+            </div>
+          <?php endif; ?>
+          <?php if ($bannerNote !== ''): ?>
+            <div style="margin-top:6px;font-size:0.86rem;">
+              <?php echo mw_escape($bannerNote); ?>
+            </div>
+          <?php endif; ?>
+        </div>
+      <?php else: ?>
+        <h2 style="margin:0 0 8px;font-size:1.18rem;">Visitor Access Link &amp; QR Code</h2>
+      <?php endif; ?>
 
-      <div class="alert-warn" role="note" style="margin-top:0;">
-        <strong>Shown Once for Security:</strong> MemoryWall stores only a one-way SHA-256 hash of access tokens. Copy the visitor link or save the QR code now — you will not be able to view this same token again after leaving this page.
+      <div class="alert-info" role="note" style="margin-top:0;">
+        <strong>Saved Securely:</strong> This visitor access link and QR code are stored encrypted at rest so you can view the same link and QR code whenever you reopen this event.
         <?php if ($status !== 'active'): ?>
           <div style="margin-top:6px;">
             <strong>Note:</strong> This event is currently <strong><?php echo mw_escape($status); ?></strong>. Visitors will only be able to enter and upload once the event status is set to <strong>Active</strong>.
@@ -159,10 +165,12 @@ function mw_render_visitor_access_panel(
         </div>
       <?php endif; ?>
 
-      <div class="token-box">
-        <strong>Raw QR Access Token (Shown Once):</strong><br>
-        <code><?php echo mw_escape($rawQrToken); ?></code>
-      </div>
+      <?php if ($showRawQrToken && $rawQrToken !== ''): ?>
+        <div class="token-box">
+          <strong>Raw QR Access Token:</strong><br>
+          <code><?php echo mw_escape($rawQrToken); ?></code>
+        </div>
+      <?php endif; ?>
 
       <?php if ($showSlideshowToken): ?>
         <div class="token-box">
@@ -170,7 +178,7 @@ function mw_render_visitor_access_panel(
           <code><?php echo mw_escape($rawSlideshowToken); ?></code>
           <?php if ($slideshowLink !== ''): ?>
             <div style="margin-top:8px;">
-              <strong>Live Slideshow Display Link:</strong><br>
+              <strong>Live Slideshow Display Link (Shown Once):</strong><br>
               <a href="<?php echo mw_escape($slideshowLink); ?>" target="_blank" rel="noopener"><?php echo mw_escape($slideshowLink); ?></a>
             </div>
           <?php endif; ?>

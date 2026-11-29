@@ -21,6 +21,7 @@ require_once __DIR__ . '/session.php';
 require_once __DIR__ . '/security.php';
 require_once __DIR__ . '/storage.php';
 require_once __DIR__ . '/app_config.php';
+require_once __DIR__ . '/token_crypto.php';
 require_once __DIR__ . '/../config/database.php';
 
 mw_start_session();
