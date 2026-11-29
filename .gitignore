@@ -1,7 +1,12 @@
-# Local configuration and secrets
+# Local environment and database credentials
 .env
 /config/db.local.php
 
-# Runtime logs and temporary files
-*.log
+# Private storage and temporary/test artifacts (never commit)
+/storage_private/
 /tmp/
+/tests/temp/
+
+# Runtime and diagnostic logs
+*.log
+/logs/
