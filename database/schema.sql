@@ -1,5 +1,17 @@
--- MemoryWall Database Schema (Phase 3)
+-- MemoryWall Database Schema
 -- Target: MySQL (XAMPP), InnoDB, utf8mb4, UTC timestamps
+-- Approved 11 core tables:
+--   1. visitors
+--   2. admins
+--   3. events
+--   4. albums
+--   5. photos
+--   6. event_photo_associations
+--   7. upload_requests
+--   8. upload_request_items
+--   9. slideshow_settings
+--  10. slideshow_displays
+--  11. photo_action_logs
 
 CREATE DATABASE IF NOT EXISTS `memorywall_db`
   CHARACTER SET utf8mb4
@@ -48,7 +60,22 @@ CREATE TABLE IF NOT EXISTS `events` (
   KEY `idx_events_status` (`status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 4. Original visitor-owned photos: private storage key outside web root, reusable across events
+-- 4. Event albums: scoped to an event; UNIQUE KEY (event_id, id) matches composite FK column order
+CREATE TABLE IF NOT EXISTS `albums` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `event_id` BIGINT UNSIGNED NOT NULL,
+  `title` VARCHAR(150) NOT NULL,
+  `created_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  `updated_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_albums_event_id` (`event_id`, `id`),
+  CONSTRAINT `fk_albums_event`
+    FOREIGN KEY (`event_id`) REFERENCES `events` (`id`)
+    ON DELETE CASCADE
+    ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 5. Original visitor-owned photos: private storage key outside web root, reusable across events
 CREATE TABLE IF NOT EXISTS `photos` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `visitor_id` BIGINT UNSIGNED NOT NULL,
@@ -65,11 +92,15 @@ CREATE TABLE IF NOT EXISTS `photos` (
     ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 5. Event-photo associations: per-event consent, moderation status, and queue timestamps
+-- 6. Event-photo associations:
+-- Composite FK (event_id, album_id) -> albums (event_id, id) ON DELETE RESTRICT ON UPDATE CASCADE
+-- prevents cross-event album references without attempting to null NOT NULL event_id on delete.
+-- Album deletion must clear album_id = NULL inside a transaction before deleting the album row.
 CREATE TABLE IF NOT EXISTS `event_photo_associations` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `event_id` BIGINT UNSIGNED NOT NULL,
   `photo_id` BIGINT UNSIGNED NOT NULL,
+  `album_id` BIGINT UNSIGNED NULL DEFAULT NULL,
   `consent_status` ENUM('granted', 'withdrawn') NOT NULL,
   `moderation_status` ENUM('active', 'removed') NOT NULL DEFAULT 'active',
   `consented_at` DATETIME(6) NULL DEFAULT NULL,
@@ -81,6 +112,8 @@ CREATE TABLE IF NOT EXISTS `event_photo_associations` (
   UNIQUE KEY `uq_epa_event_photo` (`event_id`, `photo_id`),
   KEY `idx_epa_queue` (`event_id`, `consent_status`, `moderation_status`, `eligible_at`, `id`),
   KEY `idx_epa_photo_id` (`photo_id`),
+  KEY `idx_epa_album_id` (`album_id`),
+  KEY `idx_epa_event_album` (`event_id`, `album_id`),
   CONSTRAINT `fk_epa_event`
     FOREIGN KEY (`event_id`) REFERENCES `events` (`id`)
     ON DELETE CASCADE
@@ -88,10 +121,14 @@ CREATE TABLE IF NOT EXISTS `event_photo_associations` (
   CONSTRAINT `fk_epa_photo`
     FOREIGN KEY (`photo_id`) REFERENCES `photos` (`id`)
     ON DELETE CASCADE
+    ON UPDATE CASCADE,
+  CONSTRAINT `fk_epa_event_album`
+    FOREIGN KEY (`event_id`, `album_id`) REFERENCES `albums` (`event_id`, `id`)
+    ON DELETE RESTRICT
     ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 6. Upload batch requests: idempotency tracking per visitor and event
+-- 7. Upload batch requests: idempotency tracking per visitor and event
 CREATE TABLE IF NOT EXISTS `upload_requests` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `visitor_id` BIGINT UNSIGNED NOT NULL,
@@ -113,7 +150,7 @@ CREATE TABLE IF NOT EXISTS `upload_requests` (
     ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 7. Upload batch items: item idempotency, content hash check, worker lease, and deletion tombstone
+-- 8. Upload batch items: item idempotency, content hash check, worker lease, and deletion tombstone
 CREATE TABLE IF NOT EXISTS `upload_request_items` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `upload_request_id` BIGINT UNSIGNED NOT NULL,
@@ -140,7 +177,7 @@ CREATE TABLE IF NOT EXISTS `upload_request_items` (
     ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 8. Per-event slideshow settings: default 10-second slide duration created with each event
+-- 9. Per-event slideshow settings: default 10-second slide duration created with each event
 CREATE TABLE IF NOT EXISTS `slideshow_settings` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `event_id` BIGINT UNSIGNED NOT NULL,
@@ -154,7 +191,7 @@ CREATE TABLE IF NOT EXISTS `slideshow_settings` (
     ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 9. Slideshow display session records: non-secret session and polling heartbeat tracking
+-- 10. Slideshow display session records: non-secret session and polling heartbeat tracking
 CREATE TABLE IF NOT EXISTS `slideshow_displays` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `event_id` BIGINT UNSIGNED NOT NULL,
@@ -168,12 +205,17 @@ CREATE TABLE IF NOT EXISTS `slideshow_displays` (
     ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 10. Minimal operational action logs: non-identifying audit trail without photo/event/visitor/association IDs
-CREATE TABLE IF NOT EXISTS `action_logs` (
+-- 11. Photo moderation / lifecycle action history per event-photo association
+CREATE TABLE IF NOT EXISTS `photo_action_logs` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `event_photo_association_id` BIGINT UNSIGNED NOT NULL,
   `actor_type` ENUM('visitor', 'admin', 'system') NOT NULL,
   `action_type` VARCHAR(64) NOT NULL,
   `created_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   PRIMARY KEY (`id`),
-  KEY `idx_action_logs_action_created` (`action_type`, `created_at`)
+  KEY `idx_pal_epa_created` (`event_photo_association_id`, `created_at`),
+  CONSTRAINT `fk_pal_epa`
+    FOREIGN KEY (`event_photo_association_id`) REFERENCES `event_photo_associations` (`id`)
+    ON DELETE CASCADE
+    ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

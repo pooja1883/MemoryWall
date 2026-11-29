@@ -4,8 +4,11 @@ declare(strict_types=1);
 require_once __DIR__ . '/../includes/bootstrap.php';
 
 if (!empty($_SESSION['mw_visitor_authenticated']) && !empty($_SESSION['mw_visitor_id'])) {
-    header('Location: ../index.php');
-    exit;
+    if (mw_parse_positive_int($_SESSION['mw_visitor_id']) !== null) {
+        header('Location: dashboard.php');
+        exit;
+    }
+    $_SESSION = [];
 }
 
 $errors = [];
@@ -69,7 +72,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $_SESSION['mw_visitor_id'] = $newVisitorId;
                         $_SESSION['mw_visitor_display_name'] = $displayNameInput;
 
-                        header('Location: ../index.php');
+                        header('Location: dashboard.php');
                         exit;
                     }
                 }
@@ -191,6 +194,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <h1>Create Visitor Account</h1>
     <p class="subtitle">Register to contribute photos to events on MemoryWall.</p>
 
+    <?php if (!empty($_SESSION['mw_pending_qr_token'])): ?>
+      <div style="background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;border-radius:8px;padding:10px 12px;margin-bottom:16px;font-size:0.88rem;">
+        Create your visitor account to continue to your event link.
+      </div>
+    <?php endif; ?>
+
     <?php if (!empty($errors)): ?>
       <div class="alert-error" role="alert">
         <ul>
@@ -258,6 +267,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     <div class="footer-links">
       Already have an account? <a href="login.php">Log in</a>
+      &middot; <a href="../index.php">Home</a>
     </div>
   </main>
 </body>

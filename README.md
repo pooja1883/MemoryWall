@@ -1,38 +1,61 @@
-# MemoryWall (Phase 3 Setup)
+# MemoryWall
 
-MemoryWall is a browser-based event photo-sharing and live slideshow platform built with HTML5, CSS3, JavaScript, Core PHP (PHP 8.1+), and MySQL (PDO) on XAMPP. All eight project phases remain planned, and Phase 3 covers local setup, database schema, PDO connection foundation, security/helper utilities, private storage validation, and developer documentation.
+MemoryWall is an event photo-sharing web application built with PHP, MySQL (PDO), HTML5, CSS3, and JavaScript for local XAMPP setups.
 
-## Windows XAMPP Local Setup
+## Local XAMPP Setup
 
 ### 1. Start Apache and MySQL
-1. Open the **XAMPP Control Panel** on Windows.
-2. Click **Start** next to **Apache** and **MySQL** and confirm both services are running.
+1. Open the **XAMPP Control Panel** and start **Apache** and **MySQL**.
+2. Open **phpMyAdmin** at `http://localhost/phpmyadmin` and import `database/schema.sql` into `memorywall_db` (`InnoDB`, `utf8mb4`, UTC `+00:00`).
 
-### 2. Create and Import the Database
-1. Open **phpMyAdmin** at `http://localhost/phpmyadmin`.
-2. Import `database/schema.sql` to create the `memorywall_db` database (`InnoDB`, `utf8mb4`, UTC `+00:00`) and all 10 tables.
+### 2. Configure Database & Canonical Base URL
+1. Copy `config/db.example.php` to `config/db.local.php` and set your local MySQL credentials.
+2. Set the canonical application base URL (default: `http://localhost/MemoryWall`) via `MEMORYWALL_APP_BASE_URL` or by copying `config/app.example.php` to `config/app.local.php`.
+   * **Note for scanning QR codes with a phone:** `localhost` resolves to the phone itself. To test QR scanning from a phone on the same Wi-Fi, set `base_url` in `config/app.local.php` to your PC's LAN IP (for example `http://192.168.1.50/MemoryWall`).
 
-### 3. Configure the Local PDO Database Connection
-1. Copy `config/db.example.php` to `config/db.local.php`.
-2. Update `config/db.local.php` with your local XAMPP MySQL credentials (`127.0.0.1`, port `3306`, database `memorywall_db`, `utf8mb4`).
-3. Keep `config/db.local.php` local—it is ignored by `.gitignore` and must never be committed to Git.
+### 3. Install QR Code Library (`endroid/qr-code`)
+1. Ensure PHP's `zip` extension is enabled in `C:\xampp\php\php.ini` (`extension=zip`), or pass `-d extension=zip` on the CLI when running Composer.
+2. Inside the `MemoryWall` project directory, run:
+   ```bash
+   composer install
+   ```
+   (or `php -d extension=zip composer.phar install` using `composer.json` / `composer.lock`).
+3. `includes/qr_svg.php` requires `vendor/autoload.php` and renders QR SVGs locally with quiet-zone margin and sizing without external network requests at runtime (no `gd` extension required).
 
 ### 4. Set Up Private Storage Outside the Web Root
-1. Create the private storage folder outside `htdocs` at:
-   `C:\xampp\storage_private\MemoryWall`
-2. Inside `C:\xampp\storage_private\MemoryWall`, create the three required subdirectories:
+1. Create `C:\xampp\storage_private\MemoryWall` (or set `MEMORYWALL_PRIVATE_STORAGE_PATH`) outside the web root with subdirectories:
    * `photos`
    * `temp`
    * `quarantine`
-3. Optionally set `MEMORYWALL_PRIVATE_STORAGE_PATH` (see `.env.example`) to another absolute path outside the web root. Note that copying `.env.example` to `.env` does not automatically load environment variables into PHP unless your server/environment or application is configured to load them (no dotenv package is used).
 
-### 5. Open the Project and Run Phase 3 Checks in the Browser
-* Project entry point: `http://localhost/MemoryWall/`
-* Database connection test: `http://localhost/MemoryWall/tests/db_connection_test.php`
-* Security & helpers test: `http://localhost/MemoryWall/tests/security_helpers_test.php`
-* Private storage foundation test: `http://localhost/MemoryWall/tests/storage_foundation_test.php`
+### 5. Provision Initial Admin Account (CLI)
+There is no public web setup page for administrator accounts. Run the CLI script and enter/confirm the password interactively when prompted (never pass passwords as command-line arguments):
+```bash
+php bin/provision_admin.php <admin_username>
+```
+The script suppresses echo where supported (including Windows XAMPP CLI via PowerShell when available and Unix/POSIX via `stty`), restores terminal echo in `finally` even if an error occurs, validates username/password and duplicate usernames, and hashes passwords with `password_hash($password, PASSWORD_DEFAULT)`.
 
-> **Deployment Note:** Development test scripts under `/tests/` are for local verification only and must be disabled, removed, or protected before public deployment.
+## Implemented Phase 4 Features
+* **Visitor Authentication & Dashboard:** Visitor registration (`visitor/register.php`), login (`visitor/login.php`), logout (`visitor/logout.php`), dashboard (`visitor/dashboard.php`), and automatic or manual QR entry token verification for active events (preserving scanned QR tokens across login/registration redirects).
+* **Admin Authentication & Event Management:** Separate admin login (`admin/login.php`), logout (`admin/logout.php`), event creation (`admin/create_event.php`) using Post/Redirect/Get (PRG) with default `10`-second `slideshow_settings` in a single transaction plus one-time visitor link, copy-link control, and scannable QR SVG display; event status switching (`draft`, `active`, `paused`, `ended`) and explicit one-time visitor link & QR token regeneration in `admin/events.php`; and event editing (`admin/edit_event.php`) with strict UTC date/time validation.
+* **Photo Upload & Concurrency Controls:** Active-event photo upload (`visitor/upload.php`) with server-side file validation, private storage outside web root, per-event consent, content-hash checks, item leases, terminal batch immutability, and idempotent retries.
 
-## Manual Testing
-See `docs/MANUAL_TESTING.md` for step-by-step Phase 3 verification procedures and expected results.
+## Database Schema & Migrations
+`database/schema.sql` defines the 11 core tables:
+1. `visitors`
+2. `admins`
+3. `events`
+4. `albums` (with `UNIQUE KEY uq_albums_event_id (event_id, id)`)
+5. `photos`
+6. `event_photo_associations` (with nullable `album_id` and composite foreign key `fk_epa_event_album (event_id, album_id)` referencing `albums (event_id, id)` with `ON DELETE RESTRICT ON UPDATE CASCADE`; album deletion runs inside a transaction via `mw_delete_album_safely()` to set `album_id = NULL` before deleting the album row so `event_id` and photo associations remain intact)
+7. `upload_requests`
+8. `upload_request_items`
+9. `slideshow_settings`
+10. `slideshow_displays`
+11. `photo_action_logs`
+
+For existing databases, run `database/migrations/001_add_albums_and_photo_action_logs.sql`. It is safe to rerun and preserves existing records; if a legacy `action_logs` table exists, it renames it to `_archived_action_logs` rather than discarding its rows.
+
+## Testing & Verification
+* Test scripts are in `tests/` (`db_connection_test.php`, `security_helpers_test.php`, `storage_foundation_test.php`, `phase4_verification_test.php`, `album_relationship_test.php`) and `docs/MANUAL_TESTING.md`.
+* Full `php -l` syntax checks, live MySQL database/migration/foreign-key/concurrency tests, browser session/CSRF tests, and actual QR code generation + decoder scanning require a local PHP + MySQL/XAMPP runtime with `vendor/autoload.php` and a QR decoder installed.

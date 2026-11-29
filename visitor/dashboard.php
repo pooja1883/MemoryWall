@@ -4,6 +4,17 @@ declare(strict_types=1);
 require_once __DIR__ . '/../includes/bootstrap.php';
 
 if (empty($_SESSION['mw_visitor_authenticated']) || empty($_SESSION['mw_visitor_id'])) {
+    if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+        foreach (['qr_token', 'token', 'qr'] as $qKey) {
+            if (!empty($_GET[$qKey]) && is_string($_GET[$qKey])) {
+                $pendingToken = substr(mw_trim_string($_GET[$qKey]), 0, 512);
+                if ($pendingToken !== '') {
+                    $_SESSION['mw_pending_qr_token'] = $pendingToken;
+                }
+                break;
+            }
+        }
+    }
     header('Location: login.php');
     exit;
 }
@@ -19,6 +30,7 @@ $displayName = '';
 $errorMessage = '';
 $enteredEvent = null;
 $qrInput = '';
+$autoVerifiedFromQuery = false;
 
 /**
  * Extracts a raw QR token from either a plain token string or a URL/query string.
@@ -43,6 +55,68 @@ function mw_extract_qr_token(string $rawInput): string
     }
 
     return $trimmed;
+}
+
+/**
+ * Validates a candidate raw QR token against the `events` table and returns result metadata.
+ *
+ * @return array{ok: bool, event?: array{id: int, title: string, status: string}, error?: string}
+ */
+function mw_verify_event_qr_token(PDO $pdo, string $rawInput): array
+{
+    $extractedToken = mw_extract_qr_token($rawInput);
+    if ($extractedToken === '' || preg_match('/^[0-9a-fA-F]{64}$/', $extractedToken) !== 1) {
+        return [
+            'ok' => false,
+            'error' => 'Please enter a valid event QR link or 64-character access token.',
+        ];
+    }
+
+    $tokenHash = mw_sha256_hex(strtolower($extractedToken));
+    $eventStmt = $pdo->prepare(
+        'SELECT id, title, status, qr_token_hash FROM events WHERE qr_token_hash = :qr_token_hash LIMIT 1'
+    );
+    $eventStmt->execute([':qr_token_hash' => $tokenHash]);
+    $eventRow = $eventStmt->fetch();
+
+    if (!is_array($eventRow)) {
+        return [
+            'ok' => false,
+            'error' => 'This event QR code or token is invalid or has been replaced.',
+        ];
+    }
+
+    $status = (string) $eventRow['status'];
+    if ($status === 'active') {
+        return [
+            'ok' => true,
+            'event' => [
+                'id' => (int) $eventRow['id'],
+                'title' => (string) $eventRow['title'],
+                'status' => $status,
+                'qr_token_hash' => (string) $eventRow['qr_token_hash'],
+            ],
+        ];
+    }
+
+    if ($status === 'draft') {
+        return [
+            'ok' => false,
+            'error' => 'This event is currently in draft mode and not open for visitor entry.',
+        ];
+    }
+
+    if ($status === 'paused') {
+        return [
+            'ok' => false,
+            'error' => 'This event is currently paused. Visitor entry and new submissions are temporarily unavailable.',
+        ];
+    }
+
+    return [
+        'ok' => false,
+        'error' => 'This event has ended. Visitor entry and new submissions are closed.',
+    ];
 }
 
 try {
@@ -72,44 +146,61 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $errorMessage = 'Your session expired or the security token was invalid. Please try again.';
     } else {
         $qrInput = mw_trim_string($_POST['qr_input'] ?? '');
-        $extractedToken = mw_extract_qr_token($qrInput);
-
-        if ($extractedToken === '' || preg_match('/^[0-9a-fA-F]{64}$/', $extractedToken) !== 1) {
-            $errorMessage = 'Please enter a valid event QR link or 64-character access token.';
-        } else {
-            try {
-                $pdo = mw_get_pdo();
-                $tokenHash = mw_sha256_hex(strtolower($extractedToken));
-
-                $eventStmt = $pdo->prepare(
-                    'SELECT id, title, status FROM events WHERE qr_token_hash = :qr_token_hash LIMIT 1'
-                );
-                $eventStmt->execute([':qr_token_hash' => $tokenHash]);
-                $eventRow = $eventStmt->fetch();
-
-                if (!is_array($eventRow)) {
-                    $errorMessage = 'This event QR code or token is invalid or has been replaced.';
-                } else {
-                    $status = (string) $eventRow['status'];
-                    if ($status === 'active') {
-                        $enteredEvent = [
-                            'id' => (int) $eventRow['id'],
-                            'title' => (string) $eventRow['title'],
-                            'status' => $status,
-                        ];
-                        $_SESSION['mw_active_qr_event_id'] = (int) $eventRow['id'];
-                    } elseif ($status === 'draft') {
-                        $errorMessage = 'This event is currently in draft mode and not open for visitor entry.';
-                    } elseif ($status === 'paused') {
-                        $errorMessage = 'This event is currently paused. Visitor entry and new submissions are temporarily unavailable.';
-                    } else {
-                        $errorMessage = 'This event has ended. Visitor entry and new submissions are closed.';
-                    }
+        try {
+            $pdo = mw_get_pdo();
+            $res = mw_verify_event_qr_token($pdo, $qrInput);
+            if ($res['ok'] && is_array($res['event'])) {
+                $enteredEvent = $res['event'];
+                $_SESSION['mw_active_qr_event_id'] = (int) $enteredEvent['id'];
+                if (!isset($_SESSION['mw_authorized_event_tokens']) || !is_array($_SESSION['mw_authorized_event_tokens'])) {
+                    $_SESSION['mw_authorized_event_tokens'] = [];
                 }
-            } catch (Throwable $e) {
-                error_log('[MemoryWall QR] Event QR validation error occurred.');
-                $errorMessage = 'Unable to validate the event QR code right now. Please try again.';
+                $_SESSION['mw_authorized_event_tokens'][(int) $enteredEvent['id']] = (string) ($enteredEvent['qr_token_hash'] ?? '');
+            } else {
+                unset($_SESSION['mw_active_qr_event_id']);
+                $errorMessage = (string) ($res['error'] ?? 'Unable to verify event QR code.');
             }
+        } catch (Throwable $e) {
+            error_log('[MemoryWall QR] Event QR validation error occurred.');
+            $errorMessage = 'Unable to validate the event QR code right now. Please try again.';
+        }
+    }
+} elseif ($_SERVER['REQUEST_METHOD'] === 'GET') {
+    $candidateQueryToken = '';
+    foreach (['qr_token', 'token', 'qr'] as $qKey) {
+        if (!empty($_GET[$qKey]) && is_string($_GET[$qKey])) {
+            $candidateQueryToken = mw_trim_string($_GET[$qKey]);
+            if ($candidateQueryToken !== '') {
+                $autoVerifiedFromQuery = true;
+                unset($_SESSION['mw_pending_qr_token']);
+                break;
+            }
+        }
+    }
+
+    if ($candidateQueryToken === '' && !empty($_SESSION['mw_pending_qr_token']) && is_string($_SESSION['mw_pending_qr_token'])) {
+        $candidateQueryToken = mw_trim_string($_SESSION['mw_pending_qr_token']);
+        unset($_SESSION['mw_pending_qr_token']);
+    }
+
+    if ($candidateQueryToken !== '') {
+        try {
+            $pdo = mw_get_pdo();
+            $res = mw_verify_event_qr_token($pdo, $candidateQueryToken);
+            if ($res['ok'] && is_array($res['event'])) {
+                $enteredEvent = $res['event'];
+                $_SESSION['mw_active_qr_event_id'] = (int) $enteredEvent['id'];
+                if (!isset($_SESSION['mw_authorized_event_tokens']) || !is_array($_SESSION['mw_authorized_event_tokens'])) {
+                    $_SESSION['mw_authorized_event_tokens'] = [];
+                }
+                $_SESSION['mw_authorized_event_tokens'][(int) $enteredEvent['id']] = (string) ($enteredEvent['qr_token_hash'] ?? '');
+            } else {
+                unset($_SESSION['mw_active_qr_event_id']);
+                $errorMessage = (string) ($res['error'] ?? 'Invalid or inactive event QR link.');
+            }
+        } catch (Throwable $e) {
+            error_log('[MemoryWall QR] Automatic GET QR verification error.');
+            $errorMessage = 'Unable to verify the event QR link right now. Please try again.';
         }
     }
 }
@@ -129,10 +220,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       color: #1f2937;
       padding: 24px 16px;
     }
-    .container {
-      max-width: 600px;
-      margin: 0 auto;
-    }
+    .container { max-width: 600px; margin: 0 auto; }
     .topbar {
       display: flex;
       flex-wrap: wrap;
@@ -146,11 +234,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       margin-bottom: 18px;
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
     }
-    .greeting {
-      margin: 0;
-      font-size: 1.15rem;
-      font-weight: 700;
-    }
+    .greeting { margin: 0; font-size: 1.15rem; font-weight: 700; }
     .card {
       background: #ffffff;
       border: 1px solid #e5e7eb;
@@ -158,15 +242,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       padding: 22px;
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
     }
-    h2 {
-      margin: 0 0 8px;
-      font-size: 1.25rem;
-    }
-    .desc {
-      margin: 0 0 18px;
-      color: #4b5563;
-      font-size: 0.92rem;
-    }
+    h2 { margin: 0 0 8px; font-size: 1.25rem; }
+    .desc { margin: 0 0 18px; color: #4b5563; font-size: 0.92rem; }
     .alert-error {
       background: #fef2f2;
       border: 1px solid #fecaca;
@@ -185,15 +262,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       margin-bottom: 16px;
       font-size: 0.92rem;
     }
-    .field {
-      margin-bottom: 14px;
-    }
-    label {
-      display: block;
-      font-weight: 600;
-      font-size: 0.9rem;
-      margin-bottom: 6px;
-    }
+    .field { margin-bottom: 14px; }
+    label { display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 6px; }
     input[type="text"] {
       width: 100%;
       padding: 10px 12px;
@@ -201,16 +271,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       border-radius: 7px;
       font-size: 0.95rem;
     }
-    input[type="text"]:focus {
-      outline: none;
-      border-color: #2563eb;
-    }
-    .hint {
-      display: block;
-      font-size: 0.78rem;
-      color: #6b7280;
-      margin-top: 4px;
-    }
+    .hint { display: block; font-size: 0.78rem; color: #6b7280; margin-top: 4px; }
     .btn-primary {
       padding: 10px 16px;
       background: #2563eb;
@@ -221,9 +282,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       font-weight: 600;
       cursor: pointer;
     }
-    .btn-primary:hover {
-      background: #1d4ed8;
-    }
+    .btn-primary:hover { background: #1d4ed8; }
     .btn-logout {
       padding: 8px 14px;
       background: #ffffff;
@@ -233,9 +292,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       font-size: 0.88rem;
       font-weight: 600;
       cursor: pointer;
-    }
-    .btn-logout:hover {
-      background: #f9fafb;
     }
   </style>
 </head>
@@ -251,7 +307,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     <main class="card">
       <h2>Enter Event via QR Token or Link</h2>
-      <p class="desc">Paste an event QR URL or enter the event QR access token to verify event entry.</p>
+      <p class="desc">Opening a valid QR entry link verifies your event automatically, or you can paste a QR URL / 64-character token below.</p>
 
       <?php if ($errorMessage !== ''): ?>
         <div class="alert-error" role="alert">
@@ -262,6 +318,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       <?php if (is_array($enteredEvent)): ?>
         <div class="alert-success" role="status">
           <strong>Event Verified:</strong> <?php echo mw_escape($enteredEvent['title']); ?> (Status: <?php echo mw_escape($enteredEvent['status']); ?>). Event entry is active.
+          <div style="margin-top:10px;">
+            <a href="upload.php?event_id=<?php echo (int) $enteredEvent['id']; ?>" style="display:inline-block;padding:8px 14px;background:#166534;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600;font-size:0.88rem;">Continue to Photo Upload</a>
+          </div>
         </div>
       <?php endif; ?>
 
@@ -285,5 +344,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       </form>
     </main>
   </div>
+
+  <?php if ($autoVerifiedFromQuery): ?>
+    <script>
+      (function () {
+        if (window.history && typeof window.history.replaceState === 'function') {
+          window.history.replaceState({}, document.title, window.location.pathname);
+        }
+      })();
+    </script>
+  <?php endif; ?>
 </body>
 </html>

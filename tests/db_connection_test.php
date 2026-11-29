@@ -7,6 +7,8 @@ declare(strict_types=1);
  * or CLI (php tests/db_connection_test.php).
  */
 
+require_once __DIR__ . '/../includes/test_guard.php';
+mw_require_test_environment();
 require_once __DIR__ . '/../config/database.php';
 
 header('Content-Type: text/plain; charset=utf-8');

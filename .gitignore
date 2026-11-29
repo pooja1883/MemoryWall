@@ -1,12 +1,41 @@
-# Local environment and database credentials
-.env
+# Local secrets and environment configuration
 /config/db.local.php
+/config/app.local.php
+/.env
+/.env.*
+!/.env.example
 
-# Private storage and temporary/test artifacts (never commit)
+# Composer dependencies (keep composer.json and composer.lock tracked)
+/vendor/
+
+# Private uploads and runtime storage
 /storage_private/
-/tmp/
-/tests/temp/
+/private_uploads/
+/photos/
+/quarantine/
+/temp/
 
-# Runtime and diagnostic logs
-*.log
+# Runtime logs and generated files
 /logs/
+*.log
+*.tmp
+*.temp
+*.cache
+
+# Test/runtime artifacts
+.phpunit.cache/
+.phpunit.result.cache
+coverage/
+.cache/
+
+# Operating system and editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~
+
+# IDE settings
+.idea/
+.vscode/
