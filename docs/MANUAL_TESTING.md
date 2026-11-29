@@ -1,9 +1,10 @@
-# MemoryWall — Automated Verification & Manual Test Plan
+# MemoryWall — Verification Results & Manual Test Plan
 
-This document covers the automated verification status and remaining manual browser/device checks for **MemoryWall** (Phase 4, Phase 5, QR Persistence, and the Complete UI Redesign) on Windows XAMPP (PHP 8.2+, MariaDB/MySQL, PDO).
+## Execution Environment
+- **OS / Stack:** Windows (`XAMPP`), Apache HTTP Server, PHP `8.2+` (`pdo_mysql`, `openssl`, `fileinfo`, `mbstring`, `curl`), MariaDB/MySQL (`memorywall_db`, InnoDB, `utf8mb4`, UTC `+00:00`).
+- **Private Storage Root:** `C:\xampp\storage_private\MemoryWall` (`photos/`, `temp/`, `quarantine/`, `keys/`).
+- **Note on Test Runner Security:** All scripts in `tests/` enforce CLI-only execution by default via `includes/test_guard.php` and `tests/.htaccess` (HTTP requests return `403 Forbidden`).
 
-## Running Automated Test Scripts Safely
-All test scripts in `tests/` include `includes/test_guard.php` and `tests/.htaccess`, which block direct HTTP access (`403 Forbidden`) in production and unconfigured environments. Run automated test scripts via the CLI:
 ```bash
 php tests/db_connection_test.php
 php tests/security_helpers_test.php
@@ -13,70 +14,35 @@ php tests/phase4_verification_test.php
 php tests/upload_consent_idempotency_test.php
 php tests/phase5_verification_test.php
 php tests/qr_persistence_test.php
+php tests/phase6_integration_security_test.php
 ```
-*(In local XAMPP only, if browser access from `127.0.0.1`/`::1` is intentionally needed, `includes/test_guard.php` requires adjusting `tests/.htaccess` and explicitly setting `'enable_web_tests' => true` in `config/app.local.php` — never enable this in production.)*
 
 ---
 
-## Automated Checks (Re-verified After UI Redesign on Local XAMPP)
+## Automated Verification Results (Phase 6 Execution)
 
-1. **PHP Syntax Check (`php -l`) — PASSED**
-   - Checked all `.php` files across the workspace (excluding `vendor/`), including redesigned Visitor, Admin, Slideshow, and shared `includes/ui_layout.php` templates.
-2. **`tests/db_connection_test.php` — PASSED**
-   - Connected to `memorywall_db` with session timezone `+00:00` and `utf8mb4`.
-   - Verified 13 tables present: all **11 core tables** (`visitors`, `admins`, `events`, `albums`, `photos`, `event_photo_associations`, `upload_requests`, `upload_request_items`, `slideshow_settings`, `slideshow_displays`, `photo_action_logs`) plus `_archived_action_logs` and `_migration_invalid_album_associations`.
-3. **`tests/album_relationship_test.php` — PASSED**
-   - Verified same-event album association, server-side and DB-level composite FK (`fk_epa_event_album`) rejection of cross-event `album_id`, and transactional `mw_delete_album_safely()` setting `album_id = NULL` while preserving `event_id` and photo associations.
-4. **`tests/security_helpers_test.php` — PASSED**
-   - Verified session initialization, CSRF token generation/verification, HTML escaping, display name/username/status validation, and SHA-256 helpers.
-5. **`tests/storage_foundation_test.php` — PASSED**
-   - Verified private storage outside web root (`C:\xampp\storage_private\MemoryWall\photos`, `temp`, `quarantine`), rejection of relative/web-root/traversal/disallowed paths, and write-and-delete probe cleanup.
-6. **`tests/phase4_verification_test.php` — PASSED (with skipped checks noted)**
-   - **PASSED:** Canonical base URL validation (including whitespace & null-byte rejection), strict UTC datetime parsing, SHA-256 token hashing, production web-test guard checks, and Endroid QR Code `SvgWriter` SVG + base64 data URI generation.
-   - **SKIPPED:** Actual QR image decoding was **not executed** because no SVG rasterizer and QR decoder library is installed in this runtime.
-   - **SKIPPED (delegated):** Upload, consent, idempotency, and album DB checks run separately in `tests/upload_consent_idempotency_test.php` and `tests/album_relationship_test.php`.
-7. **`tests/upload_consent_idempotency_test.php` — PASSED**
-   - **DB checks (rolled back):** Verified per-event consent isolation (withdrawing Event A consent clears `eligible_at` while Event B remains independent), `uq_epa_event_photo`, `uq_upload_req_visitor_client`, and `uq_upload_item_req_client`.
-   - **Live HTTP checks against `visitor/upload.php`:** Verified direct `visitor/upload.php?event_id=...` access without QR verification is blocked, missing `event_consent` is rejected, invalid non-image `.jpg` is rejected, valid PNG with consent is stored privately outside web root, idempotent retry of a finalized `client_request_id` does not duplicate `photos` rows, cross-event `client_request_id` reuse is rejected, `paused` events block upload, and QR rotation invalidates prior session upload authorization.
-8. **`tests/phase5_verification_test.php` — PASSED**
-   - **Unit/DB checks:** Verified queue ordering (`eligible_at DESC, association_id DESC`), strict multi-event queue isolation, AJAX poll diff calculation (`newly_eligible`, `newly_ineligible_ids`), admin moderation (`remove` / `restore`) with `photo_action_logs` entries and withdrawn-consent protection, global deletion-request pending hiding across all events, deletion rejection preserving prior consent/moderation states, and deletion approval checking active upload leases, preserving association history + audit logs, tombstoning `upload_request_items`, and deleting the physical file safely.
-   - **Live HTTP E2E checks:** Verified visitor media ownership isolation (`visitor/media.php`), visitor reuse (`visitor/my_photos.php`, including `'Deletion Pending'` badge), admin photo moderation & slide duration settings (`admin/event_photos.php`), admin deletion-request approval + physical file removal (`admin/deletion_requests.php`, `admin/media.php` returning `404`), slideshow display token validation (`slideshow/index.php`), controlled slideshow streaming (`slideshow/media.php` rejecting other-event associations), AJAX polling (`slideshow/poll.php`), and immediate `403 REVOKED` on slideshow token regeneration (`admin/events.php`).
-9. **`tests/qr_persistence_test.php` — PASSED**
-   - **Unit checks:** Verified AES-256-GCM encryption/decryption of event QR tokens, plain-text exclusion from ciphertext, wrong-key rejection, AAD/`qr_token_hash` mismatch rejection, tampered ciphertext rejection, and outside-DB/outside-repo 32-byte key resolution.
-   - **Live HTTP/MySQL checks:** Verified newly created event visitor links & QR codes persist after logout/re-login and reopening `admin/edit_event.php`, saving event edits preserves the link/QR, legacy events (`qr_token_encrypted IS NULL`) continue working without silent regeneration, explicit regeneration replaces and persists the new link/QR while invalidating the old token, and existing events remain intact.
-10. **HTTP Route Smoke & `/tests/` Guard Check — PASSED**
-    - Verified Apache returns `200` on `/`, `visitor/login.php`, `visitor/register.php`, `admin/login.php`, and `slideshow/index.php`.
-    - Verified `tests/db_connection_test.php` and `tests/phase5_verification_test.php` return **HTTP `403`** over Apache (`http://localhost/MemoryWall/tests/...`).
-11. **Headless Chrome CDP Responsive Layout Audit — PASSED**
-    - Audited public & authenticated Visitor (`index.php`, `visitor/login.php`, `visitor/register.php`, `visitor/dashboard.php`, `visitor/upload.php`, `visitor/my_photos.php`), Admin (`admin/login.php`, `admin/events.php`, `admin/event_photos.php`, `admin/edit_event.php`, `admin/deletion_requests.php`, `admin/action_log.php`), and Slideshow (`slideshow/index.php`, `slideshow/index.php?token=...`) screens across **390px**, **768px**, **1280px**, **1366px**, and **1920px** viewports.
-    - Verified `documentElement.scrollWidth === window.innerWidth` (no page-wide horizontal overflow), responsive container expansion (`362px -> 720px -> 1120px -> 1240px`), persistent desktop Admin sidebar at `1024px+`, collapsible drawer below `1024px`, and 16:9 TV layout at `1280x720` / `1920x1080`.
+| ID | Category / Script | Test Case & Steps Covered | Expected Outcome | Actual Outcome (Observed) | Status |
+| --- | --- | --- | --- | --- | --- |
+| **AT-01** | Syntax (`php -l`) | Lint all `.php` files across repo excluding `vendor/` after final code edits. | Zero syntax/parse errors. | Returned `PHP_LINT_OK` (exit code `0`). | **PASS** |
+| **AT-02** | DB (`tests/db_connection_test.php`) | Connect via PDO, verify session timezone `+00:00`, `utf8mb4`, and tables. | Connects in UTC with 11 core tables present. | Connected to `memorywall_db`; 13 tables listed including all 11 core tables. | **PASS** |
+| **AT-03** | Security Helpers (`tests/security_helpers_test.php`) | Test session start, CSRF token verification, escaping, display/username regexes, SHA-256 helpers. | All assertions pass cleanly. | `All helper assertions succeeded.` | **PASS** |
+| **AT-04** | Private Storage (`tests/storage_foundation_test.php`) | Verify `photos`, `temp`, `quarantine` paths outside web root; reject relative, traversal, and invalid subdirs. | Rejects unsafe paths; write probe cleans up. | `All storage path & probe assertions succeeded.` | **PASS** |
+| **AT-05** | Albums (`tests/album_relationship_test.php`) | Create album in Event A, reject cross-event `album_id` via server check & `fk_epa_event_album`, test `mw_delete_album_safely()`. | Cross-event rejected; album delete sets `album_id = NULL`. | `MemoryWall Album & Composite FK Relationship Test: PASSED`. | **PASS** |
+| **AT-06** | Phase 4 QR Unit (`tests/phase4_verification_test.php`) | Test canonical base URLs, strict UTC parsing, web-test guard logic, and Endroid QR SVG + data URI output. | Valid QR SVG generated; unsafe inputs rejected. | SVG & URL checks passed. **QR rasterize/decode & physical scan marked SKIPPED** (no rasterizer/QR decoder library installed). | **PASS** *(2 checks SKIPPED as noted)* |
+| **AT-07** | Upload & Idempotency (`tests/upload_consent_idempotency_test.php`) | DB consent isolation & unique constraints + live HTTP `visitor/upload.php` (missing QR auth, consent required, bad file, valid PNG, replay, cross-event conflict, paused event, QR rotation). | Enforces QR authorization, private storage, consent, and single photo on replay. | Both DB and live HTTP `visitor/upload.php` checks passed. | **PASS** |
+| **AT-08** | Moderation & Slideshow (`tests/phase5_verification_test.php`) | Queue order (`eligible_at DESC, association_id DESC`), event isolation, `photo_action_logs`, deletion approve/reject, `slideshow/index.php` / `poll.php` / `media.php`, slideshow token revocation. | Approved deletions remove file & return 404; regenerated slideshow token returns `403 REVOKED`. | All DB and live HTTP Phase 5 checks passed. | **PASS** |
+| **AT-09** | QR Persistence (`tests/qr_persistence_test.php`) | AES-256-GCM encryption/decryption, tamper & AAD checks, key resolution, logout/reopen on `admin/edit_event.php`, legacy fallback, regeneration invalidation. | Saved QR persists across logout/reopen; old token invalidated only on explicit regenerate. | All crypto unit checks & live HTTP/MySQL checks passed. | **PASS** |
+| **AT-10** | Phase 6 E2E & Security (`tests/phase6_integration_security_test.php`) | Visitor register/login + XSS `display_name` reject, separate admin login + role isolation, `draft`/`paused`/`ended`/invalid tokens, valid PNG/JPG + `0`-byte/spoofed/mismatch/`>10MB` rejection + zero `temp/` leaks, `curl_multi` concurrent duplicate upload race, cross-visitor media/mutation block, Event A/B consent isolation + hardened `grant_consent`, withdrawal/re-consent timestamps & priority reorder, deletion reject keeping `removed`, lease block on approve, pause/resume `poll.php`, CSRF on all forms, HTML XSS escaping across UI, SQLi filters, `nosniff`/`no-store` media headers, HTTP `403` on `/config/`, `/includes/`, `/database/`, `/bin/`, `/.env.example`, `/composer.json`, `/tests/`. | All 9 integration/security test groups pass without orphaned files or DB rows. | `MemoryWall Phase 6 Integration & Security Test: PASSED` (0 failures; all temp test rows/files cleaned up). | **PASS** |
+| **AT-11** | Chrome Headless UI (`CDP` Responsive & Slideshow Behavior) | Measure `scrollWidth === innerWidth` across public & auth Visitor/Admin/Slideshow pages at `390x844`, `768x1024`, `1280x720`, `1366x768`, `1920x1080`; inject new arrival mid-12s slide and admin-remove active slide in live Chrome. | Zero page overflow; active slide uninterrupted by arrival (`Up Next` updated), then replaced on expiry; removed slide vanishes on next poll. | `overflow: false` on all viewports; `SLIDESHOW_BEHAVIOR_PASS` observed in Chrome before doc-only updates. | **PASS** *(Headless Chromium)* |
 
 ---
 
-## Remaining Manual Checks (Require Browser Visual Inspection or Physical Device)
+## Remaining Manual Checks (Not Automatically Executed)
 
-1. **Physical Phone QR Scan (Manual Check Required)**
-   - **Steps:** Ensure `config/app.local.php` sets `'base_url'` to your PC's LAN IP (e.g. `http://192.168.x.x/MemoryWall`), allow Apache port `80` on your local network, view the event QR in `admin/events.php` or `admin/event_photos.php` (or the TV slideshow corner card), and scan the QR code using a phone camera on the same Wi-Fi.
-   - **Expected Result:** Phone opens `visitor/dashboard.php?qr_token=...`, shows the event name on the Visitor Login / Register screen when signed out, and automatically verifies the active event once signed in.
-   - **Status:** Not yet executed with a physical mobile device.
-2. **Mobile UI (~390px) Interactive Walkthrough (Manual Check Required)**
-   - **Screens to inspect:** `visitor/login.php`, `visitor/register.php`, `visitor/dashboard.php`, `visitor/upload.php`, `visitor/my_photos.php`.
-   - **Checks:**
-     1. Confirm `"You are at [Event title]"` banner, `Choose photo -> Consent -> Done` 3-step indicator, dashed photo picker previews, invalid-file client hints, and dynamic event-specific consent checkbox.
-     2. Verify `"Upload and share"` stays disabled until files + consent are both checked, and disables/shows uploading state on submit.
-     3. Verify success state (`"Done"`), duplicate/retry notice, inactive/invalid QR banner, and session-expired message (`visitor/login.php?expired=1`).
-     4. Open `"My photos"` (`visitor/my_photos.php`), tap tiles in the 2-column grid to confirm `"Selected"` highlight + bottom panel (`"Consent given at another event does not carry over"`, `"Share to this event"`, `"Withdraw consent"`), and inspect `44px+` touch targets without horizontal overflow.
-3. **Desktop Admin UI (~1280px) Walkthrough (Manual Check Required)**
-   - **Screens to inspect:** `admin/login.php`, `admin/events.php`, `admin/create_event.php`, `admin/edit_event.php`, `admin/event_photos.php`, `admin/deletion_requests.php`, `admin/action_log.php`.
-   - **Checks:**
-     1. Verify dark navy `#1B1A2E` sidebar navigation (`Events`, `Photos`, `Deletion requests`, `Action log`), warm paper `#FBF8F3` content area, and white cards.
-     2. Confirm `admin/event_photos.php` displays `Open slideshow`, `Download QR`, 3 summary stats (`Eligible on slideshow`, `Consent withdrawn`, `Deletion requests pending`), QR + duration card, and photo table (`Thumbnail | Visitor | Eligible since (UTC) | Status | Actions`).
-     3. Click **View** on a photo row to verify the detail/action-log modal opens and closes cleanly via Escape / Close button.
-     4. Create an event, log out, log back in, and reopen `admin/edit_event.php` to visually confirm the saved visitor link and QR SVG persist without clicking Regenerate.
-4. **Live Slideshow 16:9 TV Playback (1280x720 & 1920x1080) & Visual Check (Manual Check Required)**
-   - **Steps:**
-     1. Open an active event's slideshow URL (`slideshow/index.php?token=...`) on a desktop or Smart TV browser at both `1280x720` and `1920x1080` and test Fullscreen.
-     2. Confirm no admin controls are visible, empty queue shows `"Waiting for the first photo"`, and the right-side `"Scan to add your photos"` QR card renders cleanly.
-     3. When photos are eligible, confirm full-screen image framing (`object-fit: contain`), bottom gradient overlay with event title + `"Shared by ..."`, animated slide duration progress bar, and `"Up next"` strip sorted newest-first.
-     4. Upload/re-consent a new photo while a slide is active and verify it does **not** interrupt the current slide; remove/withdraw/request deletion on the active slide and verify it disappears immediately on the next `poll.php` (~3s) response.
-     5. Open an invalid/replaced token in `slideshow/index.php?token=...` and verify the styled unavailable card appears.
+| ID | Check Name | Manual Steps | Expected Outcome | Current Status |
+| --- | --- | --- | --- | --- |
+| **MT-01** | **Physical Phone QR Camera Scan over LAN** | 1. Set `'base_url'` in `config/app.local.php` to your host PC LAN IP (e.g. `http://192.168.1.50/MemoryWall`).<br>2. Allow Apache port `80` on local Wi-Fi in Windows Firewall.<br>3. Scan the QR code on `admin/edit_event.php` or the slideshow TV corner card using iOS/Android camera apps. | Phone opens `visitor/dashboard.php?qr_token=...`, preserves event banner across login/registration if signed out, and authorizes uploads for that active event. | **MANUAL REQUIRED** *(not executed physically; SVG decoding skipped in `AT-06`)* |
+| **MT-02** | **Non-Chromium Browsers & Hardware Smart TV Display** | Open Visitor, Admin, and Slideshow pages on Mozilla Firefox, Microsoft Edge, iOS Safari, Android Chrome, and an actual Smart TV browser (`1280x720` / `1920x1080` + Fullscreen). | No clipped cards, horizontal scroll, overlapping badges, or playback stalls; 44px+ touch controls usable with real touch/remote input. | **MANUAL REQUIRED** *(only headless Chromium verified automatically)* |
+| **MT-03** | **Live Drag-and-Drop & Touch Bottom Drawer UX** | On `visitor/upload.php`, drag/drop multiple photos and toggle consent to watch step bar (`Choose photo -> Consent -> Done`) & button enablement; on `visitor/my_photos.php`, tap tiles to open/close the bottom panel (`Share to this event`, `Withdraw consent`, `Request Deletion`). | Previews appear with size hints; submit stays disabled until both file + consent checked; bottom panel buttons perform intended actions cleanly. | **MANUAL REQUIRED** *(DOM logic inspected; manual interactive touch test recommended)* |
+| **MT-04** | **Multi-Slide Repeat Cycle Visual Inspection** | Queue 3+ eligible photos in an active event (`10s` duration) and watch an entire cycle complete and restart without repeating prematurely or losing new additions. | Slides cycle `eligible_at DESC, association_id DESC`, then loop after all queued slides have been displayed. | **MANUAL REQUIRED** *(2-slide non-interruption + removal verified in Chromium; full N-slide cycle watch-through recommended)* |
+| **MT-05** | **Aggregate POST > `post_max_size` (`> 40 MB`) Browser Test** | Upload an aggregate batch > `40 MB` (e.g., 5 x `9 MB` valid images) to verify browser POST exceeding PHP `post_max_size`. | `visitor/upload.php` reports `"Upload total size exceeds the server limit..."` rather than a generic CSRF session error. | **MANUAL REQUIRED** *(single-file >10 MB tested automatically; aggregate PHP `post_max_size` truncation requires interactive oversized multi-file POST)* |

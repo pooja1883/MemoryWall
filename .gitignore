@@ -5,6 +5,13 @@
 /.env.*
 !/.env.example
 
+# Generated encryption keys and local database backups
+/keys/
+/backups/
+/*.sql
+*.key
+*.pem
+
 # Composer dependencies (keep composer.json and composer.lock tracked)
 /vendor/
 

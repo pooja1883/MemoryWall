@@ -135,6 +135,8 @@
     if (eventStatus !== 'active') {
       if (eventStatus === 'paused') {
         showEmpty('Slideshow paused', 'Waiting for the administrator to resume this event.');
+      } else if (eventStatus === 'draft') {
+        showEmpty('Slideshow unavailable', 'This event is currently in draft mode.');
       } else if (eventStatus === 'revoked') {
         showEmpty('Display access revoked', 'This slideshow link was regenerated or revoked.');
       } else {

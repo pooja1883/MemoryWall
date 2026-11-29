@@ -45,18 +45,52 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $redirectSuffix = $postEventId !== null ? '?event_id=' . $postEventId : '';
         try {
             $pdo = mw_get_pdo();
-            if ($action === 'withdraw_consent' || $action === 'grant_consent') {
+            if ($action === 'withdraw_consent') {
                 $assocId = mw_parse_positive_int($_POST['association_id'] ?? null);
                 if ($assocId === null) {
                     $errors[] = 'Invalid photo association.';
                 } else {
-                    $res = mw_visitor_set_consent($pdo, $visitorId, $assocId, $action === 'grant_consent');
+                    $res = mw_visitor_set_consent($pdo, $visitorId, $assocId, false);
                     if ($res['ok']) {
                         $_SESSION['mw_visitor_photos_notice'] = $res['message'];
                         header('Location: my_photos.php' . $redirectSuffix);
                         exit;
                     }
                     $errors[] = $res['message'];
+                }
+            } elseif ($action === 'grant_consent') {
+                $assocId = mw_parse_positive_int($_POST['association_id'] ?? null);
+                $freshConsent = isset($_POST['fresh_consent']) && (string) $_POST['fresh_consent'] === '1';
+                if ($assocId === null) {
+                    $errors[] = 'Invalid photo association.';
+                } elseif (!$freshConsent) {
+                    $errors[] = 'You must give fresh explicit consent for the event before granting display permission.';
+                } else {
+                    $gStmt = $pdo->prepare(
+                        'SELECT epa.event_id, e.status, e.qr_token_hash
+                         FROM event_photo_associations epa
+                         INNER JOIN events e ON e.id = epa.event_id
+                         INNER JOIN photos p ON p.id = epa.photo_id
+                         WHERE epa.id = :aid AND p.visitor_id = :vid
+                         LIMIT 1'
+                    );
+                    $gStmt->execute([':aid' => $assocId, ':vid' => $visitorId]);
+                    $gRow = $gStmt->fetch();
+                    $gEventId = is_array($gRow) ? (int) $gRow['event_id'] : 0;
+                    $sessHash = ($gEventId > 0 && isset($authorizedTokens[$gEventId]) && is_string($authorizedTokens[$gEventId]))
+                        ? $authorizedTokens[$gEventId]
+                        : null;
+                    if (!is_array($gRow) || !is_string($sessHash) || !hash_equals((string) $gRow['qr_token_hash'], $sessHash) || (string) $gRow['status'] !== 'active') {
+                        $errors[] = 'You are not authorized for this active event. Enter the event via its QR link or token on your dashboard first.';
+                    } else {
+                        $res = mw_visitor_set_consent($pdo, $visitorId, $assocId, true);
+                        if ($res['ok']) {
+                            $_SESSION['mw_visitor_photos_notice'] = $res['message'];
+                            header('Location: my_photos.php' . $redirectSuffix);
+                            exit;
+                        }
+                        $errors[] = $res['message'];
+                    }
                 }
             } elseif ($action === 'reuse_photo') {
                 $photoId = mw_parse_positive_int($_POST['photo_id'] ?? null);

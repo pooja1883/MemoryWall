@@ -80,6 +80,13 @@ function mw_validate_image_upload(array $file): array
 {
     $uploadError = (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE);
     if ($uploadError !== UPLOAD_ERR_OK) {
+        if ($uploadError === UPLOAD_ERR_INI_SIZE || $uploadError === UPLOAD_ERR_FORM_SIZE) {
+            return [
+                'ok' => false,
+                'error_code' => 'FILE_TOO_LARGE',
+                'message' => 'File exceeds the maximum allowed upload size of 10 MB.',
+            ];
+        }
         return [
             'ok' => false,
             'error_code' => 'UPLOAD_ERR_' . $uploadError,
@@ -461,8 +468,15 @@ if ($fatalError === '') {
 
 $clientRequestIdInput = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $fatalError === '') {
+    $contentLength = isset($_SERVER['CONTENT_LENGTH']) ? (int) $_SERVER['CONTENT_LENGTH'] : 0;
     $csrfToken = isset($_POST['csrf_token']) && is_string($_POST['csrf_token']) ? $_POST['csrf_token'] : null;
-    if (!mw_verify_csrf_token($csrfToken)) {
+    if ($contentLength > 0 && empty($_POST) && empty($_FILES)) {
+        $batchFeedback = [
+            'type' => 'error',
+            'summary' => 'Upload total size exceeds the server limit. Please upload fewer or smaller photos (max 10 MB per photo).',
+            'items' => [],
+        ];
+    } elseif (!mw_verify_csrf_token($csrfToken)) {
         $batchFeedback = [
             'type' => 'error',
             'summary' => 'Your session expired or the security token was invalid. Please try again.',
@@ -1357,6 +1371,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $fatalError === '') {
                     if (isset($pdo) && $pdo instanceof PDO && $pdo->inTransaction()) {
                         $pdo->rollBack();
                     }
+                    mw_safe_unlink($stagedTempPath ?? null);
+                    mw_safe_unlink($finalPhotoPath ?? null);
                     error_log('[MemoryWall Upload] Batch upload processing error.');
                     $batchFeedback = [
                         'type' => 'error',
@@ -1420,10 +1436,20 @@ mw_render_html_head('Upload Photos — MemoryWall', '../');
     <?php elseif (!$eventIsActive): ?>
       <main class="mw-card">
         <h1 class="mw-page-title">Event Access Required</h1>
-        <div class="mw-alert mw-alert-warning" role="alert">
-          <?php echo mw_svg_icon('warning'); ?>
-          <div class="mw-alert-body"><?php echo mw_escape($eventStatusMessage); ?></div>
-        </div>
+        <?php if (is_array($batchFeedback)): ?>
+          <div class="mw-alert mw-alert-error" role="alert">
+            <?php echo mw_svg_icon('alert'); ?>
+            <div class="mw-alert-body">
+              <strong><?php echo mw_escape((string) $batchFeedback['summary']); ?></strong>
+            </div>
+          </div>
+        <?php endif; ?>
+        <?php if ($eventStatusMessage !== ''): ?>
+          <div class="mw-alert mw-alert-warning" role="alert">
+            <?php echo mw_svg_icon('warning'); ?>
+            <div class="mw-alert-body"><?php echo mw_escape($eventStatusMessage); ?></div>
+          </div>
+        <?php endif; ?>
         <a href="dashboard.php" class="mw-btn mw-btn-primary mw-btn-block">Return to Dashboard</a>
       </main>
     <?php else: ?>

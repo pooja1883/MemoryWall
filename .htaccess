@@ -1,0 +1,12 @@
+# Disable directory listings and block direct HTTP access to sensitive project files.
+Options -Indexes
+
+<FilesMatch "^(\.env.*|\.gitignore|composer\.(json|lock)|README\.md|.*\.sql)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
