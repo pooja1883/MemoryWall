@@ -3,16 +3,18 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/bootstrap.php';
 require_once __DIR__ . '/../includes/photo_actions.php';
+require_once __DIR__ . '/../includes/ui_layout.php';
 
 if (empty($_SESSION['mw_visitor_authenticated']) || empty($_SESSION['mw_visitor_id'])) {
-    header('Location: login.php');
+    $expiredFlag = isset($_COOKIE[session_name()]) ? '?expired=1' : '';
+    header('Location: login.php' . $expiredFlag);
     exit;
 }
 
 $visitorId = mw_parse_positive_int($_SESSION['mw_visitor_id']);
 if ($visitorId === null) {
     $_SESSION = [];
-    header('Location: login.php');
+    header('Location: login.php?expired=1');
     exit;
 }
 
@@ -31,12 +33,16 @@ $authorizedTokens = isset($_SESSION['mw_authorized_event_tokens']) && is_array($
     ? $_SESSION['mw_authorized_event_tokens']
     : [];
 
+$requestedEventId = mw_parse_positive_int($_GET['event_id'] ?? ($_SESSION['mw_active_qr_event_id'] ?? null));
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $csrfToken = isset($_POST['csrf_token']) && is_string($_POST['csrf_token']) ? $_POST['csrf_token'] : null;
     if (!mw_verify_csrf_token($csrfToken)) {
         $errors[] = 'Your session expired or the security token was invalid. Please try again.';
     } else {
         $action = mw_trim_string($_POST['action'] ?? '');
+        $postEventId = mw_parse_positive_int($_POST['target_event_id'] ?? ($_POST['return_event_id'] ?? null));
+        $redirectSuffix = $postEventId !== null ? '?event_id=' . $postEventId : '';
         try {
             $pdo = mw_get_pdo();
             if ($action === 'withdraw_consent' || $action === 'grant_consent') {
@@ -47,7 +53,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $res = mw_visitor_set_consent($pdo, $visitorId, $assocId, $action === 'grant_consent');
                     if ($res['ok']) {
                         $_SESSION['mw_visitor_photos_notice'] = $res['message'];
-                        header('Location: my_photos.php');
+                        header('Location: my_photos.php' . $redirectSuffix);
                         exit;
                     }
                     $errors[] = $res['message'];
@@ -74,7 +80,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $res = mw_visitor_reuse_photo_in_event($pdo, $visitorId, $photoId, $targetEventId);
                         if ($res['ok']) {
                             $_SESSION['mw_visitor_photos_notice'] = $res['message'];
-                            header('Location: my_photos.php');
+                            header('Location: my_photos.php?event_id=' . $targetEventId);
                             exit;
                         }
                         $errors[] = $res['message'];
@@ -88,7 +94,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $res = mw_visitor_request_photo_deletion($pdo, $visitorId, $photoId);
                     if ($res['ok']) {
                         $_SESSION['mw_visitor_photos_notice'] = $res['message'];
-                        header('Location: my_photos.php');
+                        header('Location: my_photos.php' . $redirectSuffix);
                         exit;
                     }
                     $errors[] = $res['message'];
@@ -106,6 +112,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $photosList = [];
 $assocsByPhoto = [];
 $authorizedActiveEvents = [];
+$currentEvent = null;
 
 try {
     $pdo = mw_get_pdo();
@@ -114,7 +121,7 @@ try {
     $vRow = $vStmt->fetch();
     if (!is_array($vRow)) {
         $_SESSION = [];
-        header('Location: login.php');
+        header('Location: login.php?expired=1');
         exit;
     }
     $displayName = (string) $vRow['display_name'];
@@ -158,311 +165,265 @@ try {
                 $eid = (int) $er['id'];
                 $sessH = isset($authorizedTokens[$eid]) && is_string($authorizedTokens[$eid]) ? $authorizedTokens[$eid] : '';
                 if ((string) $er['status'] === 'active' && $sessH !== '' && hash_equals((string) $er['qr_token_hash'], $sessH)) {
-                    $authorizedActiveEvents[] = ['id' => $eid, 'title' => (string) $er['title']];
+                    $evEntry = ['id' => $eid, 'title' => (string) $er['title']];
+                    $authorizedActiveEvents[] = $evEntry;
+                    if ($requestedEventId === $eid) {
+                        $currentEvent = $evEntry;
+                    }
                 }
             }
         }
+    }
+
+    if ($currentEvent === null && !empty($authorizedActiveEvents)) {
+        $currentEvent = $authorizedActiveEvents[0];
     }
 } catch (Throwable $e) {
     error_log('[MemoryWall Visitor My Photos] Load error.');
     $errors[] = 'Unable to load your photos right now.';
 }
+
+mw_render_html_head('My photos — MemoryWall', '../');
 ?>
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>My Photos &amp; Consent — MemoryWall</title>
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      background: #f4f6f9;
-      color: #1f2937;
-      padding: 24px 16px;
-    }
-    .container { max-width: 900px; margin: 0 auto; }
-    .topbar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      background: #ffffff;
-      border: 1px solid #e5e7eb;
-      border-radius: 10px;
-      padding: 16px 20px;
-      margin-bottom: 18px;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-    }
-    .topbar-title { margin: 0; font-size: 1.05rem; font-weight: 700; }
-    .topbar-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .link-btn {
-      padding: 8px 12px;
-      background: #ffffff;
-      color: #2563eb;
-      border: 1px solid #d1d5db;
-      border-radius: 7px;
-      text-decoration: none;
-      font-size: 0.88rem;
-      font-weight: 600;
-    }
-    .btn-logout {
-      padding: 8px 12px;
-      background: #ffffff;
-      color: #374151;
-      border: 1px solid #d1d5db;
-      border-radius: 7px;
-      font-size: 0.88rem;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .card {
-      background: #ffffff;
-      border: 1px solid #e5e7eb;
-      border-radius: 10px;
-      padding: 22px;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-      margin-bottom: 18px;
-    }
-    h1 { margin: 0 0 6px; font-size: 1.35rem; }
-    .subtitle { margin: 0 0 18px; color: #4b5563; font-size: 0.92rem; }
-    .alert-error {
-      background: #fef2f2;
-      border: 1px solid #fecaca;
-      color: #991b1b;
-      border-radius: 8px;
-      padding: 12px 14px;
-      margin-bottom: 16px;
-      font-size: 0.9rem;
-    }
-    .alert-success {
-      background: #f0fdf4;
-      border: 1px solid #bbf7d0;
-      color: #166534;
-      border-radius: 8px;
-      padding: 12px 14px;
-      margin-bottom: 16px;
-      font-size: 0.9rem;
-    }
-    .photo-item {
-      display: grid;
-      grid-template-columns: 140px 1fr;
-      gap: 16px;
-      padding: 16px;
-      border: 1px solid #e5e7eb;
-      border-radius: 8px;
-      margin-bottom: 14px;
-      background: #fafafa;
-    }
-    @media (max-width: 640px) {
-      .photo-item { grid-template-columns: 1fr; }
-    }
-    .thumb {
-      width: 140px;
-      height: 105px;
-      object-fit: cover;
-      border-radius: 6px;
-      border: 1px solid #d1d5db;
-      background: #ffffff;
-    }
-    .thumb-placeholder {
-      width: 140px;
-      height: 105px;
-      border-radius: 6px;
-      border: 1px dashed #d1d5db;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 0.8rem;
-      color: #6b7280;
-      text-align: center;
-    }
-    .assoc-row {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-      padding: 8px 10px;
-      background: #ffffff;
-      border: 1px solid #e5e7eb;
-      border-radius: 6px;
-      margin-top: 8px;
-      font-size: 0.85rem;
-    }
-    .sm-btn {
-      padding: 6px 10px;
-      background: #2563eb;
-      color: #ffffff;
-      border: 1px solid #2563eb;
-      border-radius: 6px;
-      font-size: 0.82rem;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .sm-btn-secondary {
-      padding: 6px 10px;
-      background: #ffffff;
-      color: #1f2937;
-      border: 1px solid #d1d5db;
-      border-radius: 6px;
-      font-size: 0.82rem;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .sm-btn-danger {
-      padding: 6px 10px;
-      background: #dc2626;
-      color: #ffffff;
-      border: 1px solid #dc2626;
-      border-radius: 6px;
-      font-size: 0.82rem;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    select {
-      padding: 6px 8px;
-      border: 1px solid #d1d5db;
-      border-radius: 6px;
-      font-size: 0.84rem;
-    }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <header class="topbar">
-      <p class="topbar-title">Visitor: <?php echo mw_escape($displayName); ?></p>
-      <div class="topbar-actions">
-        <a href="dashboard.php" class="link-btn">Dashboard</a>
+<body class="mw-visitor-page">
+  <div class="mw-visitor-shell">
+    <header class="mw-visitor-topbar">
+      <div class="mw-visitor-topbar-left">
+        <a href="../index.php" class="mw-visitor-topbar-brand">
+          <span class="mw-brand-dot"><?php echo mw_svg_icon('camera', 'mw-icon-sm'); ?></span>
+          <span>MemoryWall</span>
+        </a>
+        <div class="mw-visitor-user">Hi, <?php echo mw_escape($displayName); ?></div>
+      </div>
+      <div class="mw-visitor-nav">
+        <a href="dashboard.php" class="mw-btn mw-btn-secondary mw-btn-sm">Events</a>
+        <?php if (is_array($currentEvent)): ?>
+          <a href="upload.php?event_id=<?php echo (int) $currentEvent['id']; ?>" class="mw-btn mw-btn-secondary mw-btn-sm">Upload</a>
+        <?php endif; ?>
         <form method="post" action="logout.php">
           <?php echo mw_csrf_input(); ?>
-          <button type="submit" class="btn-logout">Log Out</button>
+          <button type="submit" class="mw-btn mw-btn-secondary mw-btn-sm" aria-label="Log out">
+            <?php echo mw_svg_icon('logout', 'mw-icon-sm'); ?>
+          </button>
         </form>
       </div>
     </header>
 
-    <main class="card">
-      <h1>My Photos, Event Consent &amp; Deletion Requests</h1>
-      <p class="subtitle">Manage per-event slideshow consent, reuse your existing photos in another active event you have entered with fresh consent, or submit a global deletion request.</p>
+    <?php if (is_array($currentEvent)): ?>
+      <div class="mw-event-banner">
+        <div class="mw-event-banner-kicker">Current Event</div>
+        <h2 class="mw-event-banner-title">You are at <?php echo mw_escape($currentEvent['title']); ?></h2>
+      </div>
+    <?php endif; ?>
+
+    <main>
+      <div style="margin-bottom:14px;">
+        <h1 class="mw-page-title">My photos</h1>
+        <p class="mw-subtitle" style="margin-bottom:10px;">Tap any photo you uploaded to share it to the current event, withdraw consent, or request deletion.</p>
+
+        <?php if (count($authorizedActiveEvents) > 1): ?>
+          <form method="get" action="my_photos.php" style="margin-bottom:12px;">
+            <label for="eventSwitcher" class="mw-label">Viewing status for event</label>
+            <select id="eventSwitcher" name="event_id" class="mw-select" onchange="this.form.submit()">
+              <?php foreach ($authorizedActiveEvents as $aev): ?>
+                <option value="<?php echo (int) $aev['id']; ?>"<?php echo (is_array($currentEvent) && $currentEvent['id'] === $aev['id']) ? ' selected' : ''; ?>>
+                  <?php echo mw_escape($aev['title']); ?>
+                </option>
+              <?php endforeach; ?>
+            </select>
+          </form>
+        <?php endif; ?>
+      </div>
 
       <?php if ($notice !== ''): ?>
-        <div class="alert-success" role="status"><?php echo mw_escape($notice); ?></div>
+        <div class="mw-alert mw-alert-success" role="status">
+          <?php echo mw_svg_icon('check'); ?>
+          <div class="mw-alert-body"><?php echo mw_escape($notice); ?></div>
+        </div>
       <?php endif; ?>
       <?php if (!empty($errors)): ?>
-        <div class="alert-error" role="alert">
-          <?php foreach ($errors as $err): ?>
-            <div><?php echo mw_escape($err); ?></div>
-          <?php endforeach; ?>
+        <div class="mw-alert mw-alert-error" role="alert">
+          <?php echo mw_svg_icon('alert'); ?>
+          <div class="mw-alert-body">
+            <?php foreach ($errors as $err): ?>
+              <div><?php echo mw_escape($err); ?></div>
+            <?php endforeach; ?>
+          </div>
+        </div>
+      <?php endif; ?>
+
+      <?php if (!is_array($currentEvent)): ?>
+        <div class="mw-alert mw-alert-info" role="note">
+          <?php echo mw_svg_icon('qr'); ?>
+          <div class="mw-alert-body">
+            Enter an active event via QR on your <a href="dashboard.php" style="font-weight:600;">Dashboard</a> to share existing photos to that event.
+          </div>
         </div>
       <?php endif; ?>
 
       <?php if (empty($photosList)): ?>
-        <p class="subtitle">You have not uploaded any photos yet. Enter an active event from your dashboard to upload photos.</p>
+        <div class="mw-card" style="text-align:center;">
+          <p class="mw-subtitle" style="margin-bottom:16px;">You have not uploaded any photos yet.</p>
+          <a href="dashboard.php" class="mw-btn mw-btn-primary mw-btn-block">Enter an Event</a>
+        </div>
       <?php else: ?>
-        <?php foreach ($photosList as $p): ?>
-          <?php
-            $pid = (int) $p['id'];
-            $delStatus = (string) $p['deletion_status'];
-            $assocs = $assocsByPhoto[$pid] ?? [];
-          ?>
-          <article class="photo-item">
-            <div>
+        <div class="mw-reuse-grid">
+          <?php foreach ($photosList as $p): ?>
+            <?php
+              $pid = (int) $p['id'];
+              $delStatus = (string) $p['deletion_status'];
+              $assocs = $assocsByPhoto[$pid] ?? [];
+
+              $curAssoc = null;
+              if (is_array($currentEvent)) {
+                  foreach ($assocs as $ar) {
+                      if ((int) $ar['event_id'] === (int) $currentEvent['id']) {
+                          $curAssoc = $ar;
+                          break;
+                      }
+                  }
+              }
+
+              $statusLabel = 'Not shared here';
+              $statusClass = 'mw-badge mw-badge-neutral';
+              $canShare = is_array($currentEvent) && $delStatus === 'none';
+              $canWithdraw = false;
+              $canDelete = $delStatus === 'none';
+              $curAssocId = $curAssoc !== null ? (string) ((int) $curAssoc['association_id']) : '';
+
+              if ($delStatus === 'deleted') {
+                  $statusLabel = 'Deleted';
+                  $statusClass = 'mw-badge mw-badge-danger';
+                  $canShare = false;
+                  $canDelete = false;
+              } elseif ($delStatus === 'pending') {
+                  $statusLabel = 'Deletion Pending';
+                  $statusClass = 'mw-badge mw-badge-warning';
+                  $canShare = false;
+                  $canDelete = false;
+                  if ($curAssoc !== null && (string) $curAssoc['consent_status'] === 'granted') {
+                      $canWithdraw = true;
+                  }
+              } elseif ($curAssoc !== null) {
+                  $cSt = (string) $curAssoc['consent_status'];
+                  $mSt = (string) $curAssoc['moderation_status'];
+                  if ($mSt === 'removed') {
+                      $statusLabel = 'Removed here';
+                      $statusClass = 'mw-badge mw-badge-danger';
+                      $canShare = false;
+                      if ($cSt === 'granted') {
+                          $canWithdraw = true;
+                      }
+                  } elseif ($cSt === 'granted') {
+                      $statusLabel = 'On display here';
+                      $statusClass = 'mw-badge mw-badge-success';
+                      $canShare = false;
+                      $canWithdraw = true;
+                  } else {
+                      $statusLabel = 'Withdrawn here';
+                      $statusClass = 'mw-badge mw-badge-warning';
+                      $canShare = is_array($currentEvent);
+                  }
+              }
+
+              $thumbUrl = $delStatus !== 'deleted' ? ('media.php?photo_id=' . $pid) : '';
+            ?>
+            <button
+              type="button"
+              class="mw-photo-tile"
+              data-mw-photo-tile
+              data-photo-id="<?php echo $pid; ?>"
+              data-assoc-id="<?php echo mw_escape($curAssocId); ?>"
+              data-thumb-src="<?php echo mw_escape($thumbUrl); ?>"
+              data-status-label="<?php echo mw_escape($statusLabel); ?>"
+              data-status-class="<?php echo mw_escape($statusClass); ?>"
+              data-can-share="<?php echo $canShare ? '1' : '0'; ?>"
+              data-can-withdraw="<?php echo $canWithdraw ? '1' : '0'; ?>"
+              data-can-delete="<?php echo $canDelete ? '1' : '0'; ?>"
+            >
               <?php if ($delStatus === 'deleted'): ?>
-                <div class="thumb-placeholder">Deleted</div>
+                <div class="mw-photo-tile-deleted">Deleted</div>
               <?php else: ?>
-                <img src="media.php?photo_id=<?php echo $pid; ?>" alt="Uploaded photo #<?php echo $pid; ?>" class="thumb">
+                <img src="<?php echo mw_escape($thumbUrl); ?>" alt="Photo #<?php echo $pid; ?>" class="mw-photo-tile-img">
               <?php endif; ?>
-            </div>
-            <div>
-              <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center;">
+              <div class="mw-photo-tile-body">
+                <div style="font-size:0.84rem;font-weight:700;color:var(--mw-text);">Photo #<?php echo $pid; ?></div>
                 <div>
-                  <strong>Photo #<?php echo $pid; ?></strong>
-                  &middot; <?php echo mw_escape((string) $p['mime_type']); ?>
-                  &middot; <?php echo mw_escape((string) round(((int) $p['file_size_bytes']) / 1024, 1)); ?> KB
-                  &middot; Status: <strong><?php echo mw_escape($delStatus); ?></strong>
+                  <span class="<?php echo mw_escape($statusClass); ?>" data-mw-status-badge><?php echo mw_escape($statusLabel); ?></span>
                 </div>
-                <?php if ($delStatus === 'none'): ?>
-                  <form
-                    method="post"
-                    action="my_photos.php"
-                    onsubmit="return confirm('Request global deletion for Photo #<?php echo $pid; ?>?\n\nThis will immediately hide the photo from all event slideshows while an administrator reviews your request.');"
-                  >
-                    <?php echo mw_csrf_input(); ?>
-                    <input type="hidden" name="action" value="request_deletion">
-                    <input type="hidden" name="photo_id" value="<?php echo $pid; ?>">
-                    <button type="submit" class="sm-btn-danger">Request Deletion</button>
-                  </form>
-                <?php elseif ($delStatus === 'pending'): ?>
-                  <span style="font-size:0.82rem;color:#92400e;font-weight:600;">Deletion Pending (Hidden Globally)</span>
-                <?php else: ?>
-                  <span style="font-size:0.82rem;color:#991b1b;font-weight:600;">Globally Deleted</span>
-                <?php endif; ?>
               </div>
-
-              <?php foreach ($assocs as $ar): ?>
-                <?php
-                  $aid = (int) $ar['association_id'];
-                  $cSt = (string) $ar['consent_status'];
-                  $mSt = (string) $ar['moderation_status'];
-                  $eSt = (string) $ar['event_status'];
-                ?>
-                <div class="assoc-row">
-                  <div>
-                    <strong><?php echo mw_escape((string) $ar['event_title']); ?></strong>
-                    (Event #<?php echo (int) $ar['event_id']; ?>, <?php echo mw_escape($eSt); ?>)
-                    &mdash; Consent: <strong><?php echo mw_escape($cSt); ?></strong>,
-                    Moderation: <strong><?php echo mw_escape($mSt); ?></strong>
-                  </div>
-                  <?php if ($delStatus !== 'deleted'): ?>
-                    <div>
-                      <?php if ($cSt === 'granted'): ?>
-                        <form method="post" action="my_photos.php">
-                          <?php echo mw_csrf_input(); ?>
-                          <input type="hidden" name="action" value="withdraw_consent">
-                          <input type="hidden" name="association_id" value="<?php echo $aid; ?>">
-                          <button type="submit" class="sm-btn-secondary">Withdraw Consent</button>
-                        </form>
-                      <?php elseif ($eSt === 'active'): ?>
-                        <form method="post" action="my_photos.php">
-                          <?php echo mw_csrf_input(); ?>
-                          <input type="hidden" name="action" value="grant_consent">
-                          <input type="hidden" name="association_id" value="<?php echo $aid; ?>">
-                          <button type="submit" class="sm-btn">Grant Consent</button>
-                        </form>
-                      <?php endif; ?>
-                    </div>
-                  <?php endif; ?>
-                </div>
-              <?php endforeach; ?>
-
-              <?php if ($delStatus === 'none' && !empty($authorizedActiveEvents)): ?>
-                <form method="post" action="my_photos.php" style="margin-top:10px;padding:10px;background:#ffffff;border:1px solid #e5e7eb;border-radius:6px;font-size:0.84rem;">
-                  <?php echo mw_csrf_input(); ?>
-                  <input type="hidden" name="action" value="reuse_photo">
-                  <input type="hidden" name="photo_id" value="<?php echo $pid; ?>">
-                  <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
-                    <label for="reuse-ev-<?php echo $pid; ?>"><strong>Reuse in event:</strong></label>
-                    <select id="reuse-ev-<?php echo $pid; ?>" name="target_event_id" required>
-                      <?php foreach ($authorizedActiveEvents as $aev): ?>
-                        <option value="<?php echo (int) $aev['id']; ?>"><?php echo mw_escape((string) $aev['title']); ?> (#<?php echo (int) $aev['id']; ?>)</option>
-                      <?php endforeach; ?>
-                    </select>
-                    <label style="display:inline-flex;align-items:center;gap:6px;">
-                      <input type="checkbox" name="fresh_consent" value="1" required>
-                      I consent for this photo to appear in the selected event's slideshow.
-                    </label>
-                    <button type="submit" class="sm-btn">Reuse with Fresh Consent</button>
-                  </div>
-                </form>
-              <?php endif; ?>
-            </div>
-          </article>
-        <?php endforeach; ?>
+            </button>
+          <?php endforeach; ?>
+        </div>
       <?php endif; ?>
     </main>
   </div>
+
+  <!-- Bottom selection panel for photo reuse / consent withdrawal / deletion request -->
+  <aside class="mw-bottom-panel" id="mwReuseBottomPanel" aria-label="Selected Photo Actions">
+    <div class="mw-bottom-panel-inner">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;">
+        <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+          <img id="mwPanelThumb" src="" alt="Selected photo preview" style="width:54px;height:54px;object-fit:cover;border-radius:10px;border:1px solid var(--mw-border);display:none;">
+          <div style="min-width:0;">
+            <div id="mwPanelTitle" style="font-family:var(--mw-font-heading);font-weight:700;font-size:1rem;">Photo</div>
+            <div id="mwPanelStatusText" class="mw-muted" style="font-size:0.84rem;"></div>
+          </div>
+        </div>
+        <button type="button" id="mwPanelCloseBtn" class="mw-btn mw-btn-secondary mw-btn-sm" aria-label="Close photo actions">Close</button>
+      </div>
+
+      <?php if (is_array($currentEvent)): ?>
+        <form id="mwPanelReuseForm" method="post" action="my_photos.php?event_id=<?php echo (int) $currentEvent['id']; ?>" style="display:none;">
+          <?php echo mw_csrf_input(); ?>
+          <input type="hidden" name="action" value="reuse_photo">
+          <input type="hidden" name="photo_id" id="mwPanelReusePhotoId" value="">
+          <input type="hidden" name="target_event_id" value="<?php echo (int) $currentEvent['id']; ?>">
+
+          <div class="mw-alert mw-alert-info" style="margin-bottom:10px;padding:10px 12px;font-size:0.84rem;">
+            <?php echo mw_svg_icon('alert', 'mw-icon-sm'); ?>
+            <div class="mw-alert-body">Consent given at another event does not carry over.</div>
+          </div>
+
+          <label class="mw-consent-card" for="mwPanelFreshConsent" style="margin:0 0 12px;">
+            <input type="checkbox" id="mwPanelFreshConsent" name="fresh_consent" value="1" required>
+            <span style="font-size:0.86rem;">I agree this photo may be shown on the slideshow of <?php echo mw_escape($currentEvent['title']); ?>. This does not apply to any other event.</span>
+          </label>
+
+          <button type="submit" id="mwPanelShareBtn" class="mw-btn mw-btn-primary mw-btn-block" disabled>Share to this event</button>
+        </form>
+      <?php endif; ?>
+
+      <div class="mw-bottom-actions">
+        <form id="mwPanelWithdrawForm" method="post" action="my_photos.php<?php echo is_array($currentEvent) ? '?event_id=' . (int) $currentEvent['id'] : ''; ?>" style="display:none;">
+          <?php echo mw_csrf_input(); ?>
+          <input type="hidden" name="action" value="withdraw_consent">
+          <input type="hidden" name="association_id" id="mwPanelWithdrawAssocId" value="">
+          <?php if (is_array($currentEvent)): ?>
+            <input type="hidden" name="return_event_id" value="<?php echo (int) $currentEvent['id']; ?>">
+          <?php endif; ?>
+          <button type="submit" class="mw-btn mw-btn-secondary mw-btn-block">Withdraw consent</button>
+        </form>
+
+        <form
+          id="mwPanelDeleteForm"
+          method="post"
+          action="my_photos.php<?php echo is_array($currentEvent) ? '?event_id=' . (int) $currentEvent['id'] : ''; ?>"
+          style="display:none;"
+          onsubmit="return confirm('Request global deletion for this photo?\n\nThis immediately hides the photo from all event slideshows while an administrator reviews your request.');"
+        >
+          <?php echo mw_csrf_input(); ?>
+          <input type="hidden" name="action" value="request_deletion">
+          <input type="hidden" name="photo_id" id="mwPanelDeletePhotoId" value="">
+          <?php if (is_array($currentEvent)): ?>
+            <input type="hidden" name="return_event_id" value="<?php echo (int) $currentEvent['id']; ?>">
+          <?php endif; ?>
+          <button type="submit" class="mw-btn mw-btn-outline-danger mw-btn-block">Request Deletion</button>
+        </form>
+      </div>
+    </div>
+  </aside>
+
+  <script src="<?php echo mw_asset_href('../', 'assets/js/visitor-reuse.js'); ?>"></script>
 </body>
 </html>

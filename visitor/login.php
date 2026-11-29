@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/bootstrap.php';
+require_once __DIR__ . '/../includes/ui_layout.php';
 
 if (!empty($_SESSION['mw_visitor_authenticated']) && !empty($_SESSION['mw_visitor_id'])) {
     if (mw_parse_positive_int($_SESSION['mw_visitor_id']) !== null) {
@@ -13,6 +14,24 @@ if (!empty($_SESSION['mw_visitor_authenticated']) && !empty($_SESSION['mw_visito
 
 $errors = [];
 $usernameInput = '';
+$sessionExpired = isset($_GET['expired']) && (string) $_GET['expired'] === '1';
+
+$pendingEventTitle = null;
+if (!empty($_SESSION['mw_pending_qr_token']) && is_string($_SESSION['mw_pending_qr_token'])) {
+    $pendingTok = trim($_SESSION['mw_pending_qr_token']);
+    if (preg_match('/^[0-9a-fA-F]{64}$/', $pendingTok) === 1) {
+        try {
+            $pdo = mw_get_pdo();
+            $evStmt = $pdo->prepare("SELECT title, status FROM events WHERE qr_token_hash = :qh LIMIT 1");
+            $evStmt->execute([':qh' => mw_sha256_hex(strtolower($pendingTok))]);
+            $evRow = $evStmt->fetch();
+            if (is_array($evRow) && (string) $evRow['status'] === 'active') {
+                $pendingEventTitle = (string) $evRow['title'];
+            }
+        } catch (Throwable $e) {
+        }
+    }
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $csrfToken = isset($_POST['csrf_token']) && is_string($_POST['csrf_token']) ? $_POST['csrf_token'] : null;
@@ -53,160 +72,107 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 }
+
+mw_render_html_head('Visitor Login — MemoryWall', '../');
 ?>
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Visitor Login — MemoryWall</title>
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      background: #f4f6f9;
-      color: #1f2937;
-      padding: 24px 16px;
-    }
-    .card {
-      max-width: 420px;
-      margin: 0 auto;
-      background: #ffffff;
-      border: 1px solid #e5e7eb;
-      border-radius: 10px;
-      padding: 24px;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-    }
-    h1 {
-      margin: 0 0 6px;
-      font-size: 1.45rem;
-    }
-    .subtitle {
-      margin: 0 0 20px;
-      color: #4b5563;
-      font-size: 0.92rem;
-    }
-    .alert-error {
-      background: #fef2f2;
-      border: 1px solid #fecaca;
-      color: #991b1b;
-      border-radius: 8px;
-      padding: 12px 14px;
-      margin-bottom: 16px;
-      font-size: 0.9rem;
-    }
-    .alert-error ul {
-      margin: 0;
-      padding-left: 18px;
-    }
-    .field {
-      margin-bottom: 14px;
-    }
-    label {
-      display: block;
-      font-weight: 600;
-      font-size: 0.9rem;
-      margin-bottom: 6px;
-    }
-    input[type="text"],
-    input[type="password"] {
-      width: 100%;
-      padding: 10px 12px;
-      border: 1px solid #d1d5db;
-      border-radius: 7px;
-      font-size: 0.95rem;
-    }
-    input[type="text"]:focus,
-    input[type="password"]:focus {
-      outline: none;
-      border-color: #2563eb;
-    }
-    .btn-primary {
-      width: 100%;
-      padding: 11px 14px;
-      background: #2563eb;
-      color: #ffffff;
-      border: none;
-      border-radius: 7px;
-      font-size: 0.95rem;
-      font-weight: 600;
-      cursor: pointer;
-      margin-top: 6px;
-    }
-    .btn-primary:hover {
-      background: #1d4ed8;
-    }
-    .footer-links {
-      margin-top: 18px;
-      text-align: center;
-      font-size: 0.88rem;
-      color: #4b5563;
-    }
-    .footer-links a {
-      color: #2563eb;
-      text-decoration: none;
-      font-weight: 600;
-    }
-    .footer-links a:hover {
-      text-decoration: underline;
-    }
-  </style>
-</head>
-<body>
-  <main class="card">
-    <h1>Visitor Login</h1>
-    <p class="subtitle">Sign in with your username and password.</p>
+<body class="mw-visitor-page">
+  <div class="mw-visitor-shell">
+    <header class="mw-brand-header">
+      <a href="../index.php" class="mw-brand-mark">
+        <span class="mw-brand-dot"><?php echo mw_svg_icon('camera', 'mw-icon-sm'); ?></span>
+        <span>MemoryWall</span>
+      </a>
+      <a href="register.php" class="mw-btn mw-btn-secondary mw-btn-sm">Register</a>
+    </header>
 
-    <?php if (!empty($_SESSION['mw_pending_qr_token'])): ?>
-      <div style="background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;border-radius:8px;padding:10px 12px;margin-bottom:16px;font-size:0.88rem;">
-        Sign in or create an account to continue to your event link.
-      </div>
-    <?php endif; ?>
+    <div class="mw-visitor-split">
+      <aside class="mw-split-aside<?php echo $pendingEventTitle === null ? ' mw-desktop-only' : ''; ?>">
+        <?php if ($pendingEventTitle !== null): ?>
+          <div class="mw-event-banner">
+            <div class="mw-event-banner-kicker">Event QR Detected</div>
+            <h2 class="mw-event-banner-title"><?php echo mw_escape($pendingEventTitle); ?></h2>
+          </div>
+        <?php endif; ?>
 
-    <?php if (!empty($errors)): ?>
-      <div class="alert-error" role="alert">
-        <ul>
-          <?php foreach ($errors as $err): ?>
-            <li><?php echo mw_escape($err); ?></li>
-          <?php endforeach; ?>
-        </ul>
-      </div>
-    <?php endif; ?>
+        <div class="mw-card mw-card-muted mw-hero-points" style="margin-top:0;gap:12px;">
+          <div>
+            <h2 class="mw-section-title" style="margin-bottom:4px;">Event Photo Sharing</h2>
+            <p class="mw-muted" style="margin:0;font-size:0.9rem;">Sign in to enter the active event via QR code, upload new photos, or manage consent on photos you already uploaded.</p>
+          </div>
+          <div style="display:flex;align-items:flex-start;gap:10px;font-size:0.88rem;">
+            <?php echo mw_svg_icon('check', 'mw-icon-sm'); ?>
+            <span>Your consent is always event-specific and can be withdrawn anytime from <strong>My photos</strong>.</span>
+          </div>
+        </div>
+      </aside>
 
-    <form method="post" action="login.php" novalidate>
-      <?php echo mw_csrf_input(); ?>
+      <main class="mw-card">
+        <h1 class="mw-page-title">Visitor Login</h1>
+        <p class="mw-subtitle">Sign in with your username and password to enter an event and share photos.</p>
 
-      <div class="field">
-        <label for="username">Username</label>
-        <input
-          type="text"
-          id="username"
-          name="username"
-          value="<?php echo mw_escape($usernameInput); ?>"
-          required
-          autocomplete="username"
-        >
-      </div>
+        <?php if ($sessionExpired): ?>
+          <div class="mw-alert mw-alert-warning" role="status">
+            <?php echo mw_svg_icon('warning'); ?>
+            <div class="mw-alert-body">Your visitor session expired. Please sign in again to continue.</div>
+          </div>
+        <?php endif; ?>
 
-      <div class="field">
-        <label for="password">Password</label>
-        <input
-          type="password"
-          id="password"
-          name="password"
-          required
-          autocomplete="current-password"
-        >
-      </div>
+        <?php if (!empty($_SESSION['mw_pending_qr_token'])): ?>
+          <div class="mw-alert mw-alert-info" role="status">
+            <?php echo mw_svg_icon('qr'); ?>
+            <div class="mw-alert-body">Sign in or create an account to continue to your event link.</div>
+          </div>
+        <?php endif; ?>
 
-      <button type="submit" class="btn-primary">Log In</button>
-    </form>
+        <?php if (!empty($errors)): ?>
+          <div class="mw-alert mw-alert-error" role="alert">
+            <?php echo mw_svg_icon('alert'); ?>
+            <div class="mw-alert-body">
+              <ul>
+                <?php foreach ($errors as $err): ?>
+                  <li><?php echo mw_escape($err); ?></li>
+                <?php endforeach; ?>
+              </ul>
+            </div>
+          </div>
+        <?php endif; ?>
 
-    <div class="footer-links">
-      New to MemoryWall? <a href="register.php">Create an account</a>
-      &middot; <a href="../index.php">Home</a>
+        <form method="post" action="login.php" novalidate>
+          <?php echo mw_csrf_input(); ?>
+
+          <div class="mw-field">
+            <label for="username" class="mw-label">Username</label>
+            <input
+              type="text"
+              id="username"
+              name="username"
+              class="mw-input"
+              value="<?php echo mw_escape($usernameInput); ?>"
+              required
+              autocomplete="username"
+            >
+          </div>
+
+          <div class="mw-field">
+            <label for="password" class="mw-label">Password</label>
+            <input
+              type="password"
+              id="password"
+              name="password"
+              class="mw-input"
+              required
+              autocomplete="current-password"
+            >
+          </div>
+
+          <button type="submit" class="mw-btn mw-btn-primary mw-btn-block">Log In</button>
+        </form>
+
+        <div class="mw-divider-top" style="text-align:center;font-size:0.9rem;color:var(--mw-muted);">
+          New to MemoryWall? <a href="register.php" style="font-weight:600;">Create an account</a>
+        </div>
+      </main>
     </div>
-  </main>
+  </div>
 </body>
 </html>

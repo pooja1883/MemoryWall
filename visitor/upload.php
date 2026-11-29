@@ -2,16 +2,18 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/bootstrap.php';
+require_once __DIR__ . '/../includes/ui_layout.php';
 
 if (empty($_SESSION['mw_visitor_authenticated']) || empty($_SESSION['mw_visitor_id'])) {
-    header('Location: login.php');
+    $expiredFlag = isset($_COOKIE[session_name()]) ? '?expired=1' : '';
+    header('Location: login.php' . $expiredFlag);
     exit;
 }
 
 $visitorId = mw_parse_positive_int($_SESSION['mw_visitor_id']);
 if ($visitorId === null) {
     $_SESSION = [];
-    header('Location: login.php');
+    header('Location: login.php?expired=1');
     exit;
 }
 
@@ -439,6 +441,9 @@ $eventAuthorizedForVisitor = is_array($eventRecord)
     && hash_equals((string) $eventRecord['qr_token_hash'], $sessionEventTokenHash);
 
 $eventIsActive = $eventAuthorizedForVisitor && is_array($eventRecord) && $eventRecord['status'] === 'active';
+if (is_array($eventRecord)) {
+    $consentStatement = 'I agree this photo may be shown on the slideshow of ' . (string) $eventRecord['title'] . '. This does not apply to any other event.';
+}
 $eventStatusMessage = '';
 if ($fatalError === '') {
     if (!is_array($eventRecord)) {
@@ -1377,211 +1382,111 @@ if ($isBatchRetry && isset($_POST['client_item_ids']) && is_array($_POST['client
     }
 }
 $batchNonce = bin2hex(random_bytes(6));
+$isDuplicateRetryResult = isset($terminalBatchSnapshot) && is_array($terminalBatchSnapshot);
+$hasBatchResult = is_array($batchFeedback);
+
+mw_render_html_head('Upload Photos — MemoryWall', '../');
 ?>
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Upload Event Photos — MemoryWall</title>
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      background: #f4f6f9;
-      color: #1f2937;
-      padding: 24px 16px;
-    }
-    .container {
-      max-width: 640px;
-      margin: 0 auto;
-    }
-    .topbar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      background: #ffffff;
-      border: 1px solid #e5e7eb;
-      border-radius: 10px;
-      padding: 16px 20px;
-      margin-bottom: 18px;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-    }
-    .topbar-title {
-      margin: 0;
-      font-size: 1.1rem;
-      font-weight: 700;
-    }
-    .topbar-actions {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-    .link-btn {
-      padding: 8px 12px;
-      background: #ffffff;
-      color: #2563eb;
-      border: 1px solid #d1d5db;
-      border-radius: 7px;
-      text-decoration: none;
-      font-size: 0.88rem;
-      font-weight: 600;
-    }
-    .btn-logout {
-      padding: 8px 12px;
-      background: #ffffff;
-      color: #374151;
-      border: 1px solid #d1d5db;
-      border-radius: 7px;
-      font-size: 0.88rem;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .card {
-      background: #ffffff;
-      border: 1px solid #e5e7eb;
-      border-radius: 10px;
-      padding: 22px;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-    }
-    h1 {
-      margin: 0 0 6px;
-      font-size: 1.35rem;
-    }
-    .subtitle {
-      margin: 0 0 18px;
-      color: #4b5563;
-      font-size: 0.92rem;
-    }
-    .alert-error {
-      background: #fef2f2;
-      border: 1px solid #fecaca;
-      color: #991b1b;
-      border-radius: 8px;
-      padding: 12px 14px;
-      margin-bottom: 16px;
-      font-size: 0.9rem;
-    }
-    .alert-success {
-      background: #f0fdf4;
-      border: 1px solid #bbf7d0;
-      color: #166534;
-      border-radius: 8px;
-      padding: 12px 14px;
-      margin-bottom: 16px;
-      font-size: 0.9rem;
-    }
-    .item-list {
-      margin: 8px 0 0;
-      padding-left: 18px;
-      font-size: 0.86rem;
-    }
-    .field {
-      margin-bottom: 16px;
-    }
-    label.field-label {
-      display: block;
-      font-weight: 600;
-      font-size: 0.9rem;
-      margin-bottom: 6px;
-    }
-    input[type="file"] {
-      width: 100%;
-      padding: 8px;
-      border: 1px solid #d1d5db;
-      border-radius: 7px;
-      background: #f9fafb;
-      font-size: 0.9rem;
-    }
-    .hint {
-      display: block;
-      font-size: 0.78rem;
-      color: #6b7280;
-      margin-top: 4px;
-    }
-    .consent-box {
-      display: flex;
-      align-items: flex-start;
-      gap: 10px;
-      background: #f9fafb;
-      border: 1px solid #d1d5db;
-      border-radius: 8px;
-      padding: 12px 14px;
-      margin-bottom: 18px;
-      font-size: 0.9rem;
-      line-height: 1.4;
-    }
-    .consent-box input[type="checkbox"] {
-      margin-top: 3px;
-      width: 16px;
-      height: 16px;
-      flex-shrink: 0;
-    }
-    .btn-primary {
-      width: 100%;
-      padding: 11px 16px;
-      background: #2563eb;
-      color: #ffffff;
-      border: none;
-      border-radius: 7px;
-      font-size: 0.95rem;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .btn-primary:hover {
-      background: #1d4ed8;
-    }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <header class="topbar">
-      <p class="topbar-title">Visitor: <?php echo mw_escape($displayName); ?></p>
-      <div class="topbar-actions">
-        <a href="dashboard.php" class="link-btn">Dashboard</a>
-        <a href="my_photos.php" class="link-btn">My Photos &amp; Consent</a>
+<body class="mw-visitor-page">
+  <div class="mw-visitor-shell">
+    <header class="mw-visitor-topbar">
+      <div class="mw-visitor-topbar-left">
+        <a href="../index.php" class="mw-visitor-topbar-brand">
+          <span class="mw-brand-dot"><?php echo mw_svg_icon('camera', 'mw-icon-sm'); ?></span>
+          <span>MemoryWall</span>
+        </a>
+        <div class="mw-visitor-user">Hi, <?php echo mw_escape($displayName); ?></div>
+      </div>
+      <div class="mw-visitor-nav">
+        <a href="dashboard.php" class="mw-btn mw-btn-secondary mw-btn-sm">Events</a>
+        <a href="my_photos.php<?php echo is_array($eventRecord) ? '?event_id=' . (int) $eventRecord['id'] : ''; ?>" class="mw-btn mw-btn-secondary mw-btn-sm">My photos</a>
         <form method="post" action="logout.php">
           <?php echo mw_csrf_input(); ?>
-          <button type="submit" class="btn-logout">Log Out</button>
+          <button type="submit" class="mw-btn mw-btn-secondary mw-btn-sm" aria-label="Log out">
+            <?php echo mw_svg_icon('logout', 'mw-icon-sm'); ?>
+          </button>
         </form>
       </div>
     </header>
 
-    <main class="card">
-      <?php if ($fatalError !== ''): ?>
-        <div class="alert-error" role="alert"><?php echo mw_escape($fatalError); ?></div>
-      <?php elseif (!$eventIsActive): ?>
-        <h1>Photo Upload Unavailable</h1>
-        <div class="alert-error" role="alert">
-          <?php echo mw_escape($eventStatusMessage); ?>
+    <?php if ($fatalError !== ''): ?>
+      <main class="mw-card">
+        <div class="mw-alert mw-alert-error" role="alert">
+          <?php echo mw_svg_icon('alert'); ?>
+          <div class="mw-alert-body"><?php echo mw_escape($fatalError); ?></div>
         </div>
-        <a href="dashboard.php" class="link-btn">Return to Dashboard</a>
-      <?php else: ?>
-        <h1>Upload Photos — <?php echo mw_escape((string) $eventRecord['title']); ?></h1>
-        <p class="subtitle">Select one or more photos (JPG, JPEG, PNG, WEBP, or GIF; up to 10 MB each) for this active event.</p>
+        <a href="dashboard.php" class="mw-btn mw-btn-secondary mw-btn-block">Return to Dashboard</a>
+      </main>
+    <?php elseif (!$eventIsActive): ?>
+      <main class="mw-card">
+        <h1 class="mw-page-title">Event Access Required</h1>
+        <div class="mw-alert mw-alert-warning" role="alert">
+          <?php echo mw_svg_icon('warning'); ?>
+          <div class="mw-alert-body"><?php echo mw_escape($eventStatusMessage); ?></div>
+        </div>
+        <a href="dashboard.php" class="mw-btn mw-btn-primary mw-btn-block">Return to Dashboard</a>
+      </main>
+    <?php else: ?>
+      <div class="mw-event-banner">
+        <div class="mw-event-banner-kicker">Active Event</div>
+        <h1 class="mw-event-banner-title">You are at <?php echo mw_escape((string) $eventRecord['title']); ?></h1>
+      </div>
+
+      <div class="mw-steps" aria-label="Upload progress steps">
+        <div id="mwStepChoose" class="mw-step <?php echo $hasBatchResult ? 'is-done' : 'is-active'; ?>">
+          <div class="mw-step-num">1</div>
+          <div>Choose photo</div>
+        </div>
+        <div id="mwStepConsent" class="mw-step <?php echo $hasBatchResult ? 'is-done' : ''; ?>">
+          <div class="mw-step-num">2</div>
+          <div>Consent</div>
+        </div>
+        <div id="mwStepDone" class="mw-step <?php echo $hasBatchResult ? 'is-active' : ''; ?>">
+          <div class="mw-step-num">3</div>
+          <div>Done</div>
+        </div>
+      </div>
+
+      <main class="mw-card">
+        <h2 class="mw-section-title">Share your photos</h2>
+        <p class="mw-subtitle">JPG, PNG, WEBP, or GIF up to 10 MB per photo (max <?php echo MW_MAX_BATCH_FILES; ?> per batch).</p>
 
         <?php if (is_array($batchFeedback)): ?>
-          <div class="<?php echo $batchFeedback['type'] === 'error' ? 'alert-error' : 'alert-success'; ?>" role="status">
-            <strong><?php echo mw_escape((string) $batchFeedback['summary']); ?></strong>
-            <?php if (!empty($batchFeedback['items'])): ?>
-              <ul class="item-list">
-                <?php foreach ($batchFeedback['items'] as $item): ?>
-                  <li>
-                    <strong><?php echo mw_escape((string) $item['label']); ?></strong>
-                    [<?php echo mw_escape(strtoupper((string) $item['status'])); ?>]:
-                    <?php echo mw_escape((string) $item['message']); ?>
-                  </li>
-                <?php endforeach; ?>
-              </ul>
-            <?php endif; ?>
-            <div style="margin-top:10px;">
-              <a href="upload.php?event_id=<?php echo (int) $eventRecord['id']; ?>" class="link-btn">Start a new upload batch</a>
+          <?php
+            $alertClass = 'mw-alert-success';
+            $alertIcon = 'check';
+            if ($batchFeedback['type'] === 'error') {
+                $alertClass = 'mw-alert-error';
+                $alertIcon = 'alert';
+            } elseif ($isDuplicateRetryResult) {
+                $alertClass = 'mw-alert-warning';
+                $alertIcon = 'warning';
+            }
+          ?>
+          <div class="mw-alert <?php echo $alertClass; ?>" role="status">
+            <?php echo mw_svg_icon($alertIcon); ?>
+            <div class="mw-alert-body">
+              <strong><?php echo mw_escape((string) $batchFeedback['summary']); ?></strong>
+              <?php if (!empty($batchFeedback['items'])): ?>
+                <ul style="margin:8px 0 0;padding-left:18px;font-size:0.86rem;">
+                  <?php foreach ($batchFeedback['items'] as $item): ?>
+                    <li>
+                      <strong><?php echo mw_escape((string) $item['label']); ?></strong>
+                      [<?php echo mw_escape(strtoupper((string) $item['status'])); ?>]:
+                      <?php echo mw_escape((string) $item['message']); ?>
+                    </li>
+                  <?php endforeach; ?>
+                </ul>
+              <?php endif; ?>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+                <a href="upload.php?event_id=<?php echo (int) $eventRecord['id']; ?>" class="mw-btn mw-btn-secondary mw-btn-sm">Start a new upload batch</a>
+                <a href="my_photos.php?event_id=<?php echo (int) $eventRecord['id']; ?>" class="mw-btn mw-btn-secondary mw-btn-sm">View my photos</a>
+              </div>
             </div>
           </div>
         <?php endif; ?>
+
+        <div id="mwClientValidation" class="mw-alert mw-alert-warning" role="alert" style="display:none;"></div>
 
         <form id="mwUploadForm" method="post" action="upload.php?event_id=<?php echo (int) $eventRecord['id']; ?>" enctype="multipart/form-data">
           <?php echo mw_csrf_input(); ?>
@@ -1595,73 +1500,48 @@ $batchNonce = bin2hex(random_bytes(6));
             <?php endif; ?>
           </div>
 
-          <div class="field">
-            <label for="photosInput" class="field-label">Select Photos</label>
-            <input type="file" id="photosInput" name="photos[]" accept=".jpg,.jpeg,.png,.webp,.gif,image/jpeg,image/png,image/webp,image/gif" multiple required>
-            <span class="hint">Supported formats: JPG, JPEG, PNG, WEBP, GIF. Maximum 10 MB per photo, up to <?php echo MW_MAX_BATCH_FILES; ?> photos per batch.</span>
-          </div>
+          <div class="mw-upload-form-grid">
+            <div style="min-width:0;">
+              <label for="photosInput" class="mw-dropzone" id="mwDropzone">
+                <?php echo mw_svg_icon('upload', 'mw-icon-lg'); ?>
+                <div style="font-weight:700;font-size:0.98rem;">Tap to choose photos</div>
+                <div class="mw-muted" style="font-size:0.84rem;">or drag and drop images here</div>
+                <input type="file" id="photosInput" name="photos[]" accept=".jpg,.jpeg,.png,.webp,.gif,image/jpeg,image/png,image/webp,image/gif" multiple required>
+              </label>
 
-          <div class="consent-box">
-            <input type="checkbox" id="eventConsent" name="event_consent" value="1" required>
-            <label for="eventConsent"><?php echo mw_escape($consentStatement); ?></label>
-          </div>
+              <div id="mwPreviewGrid" class="mw-preview-grid" aria-live="polite"></div>
+            </div>
 
-          <button type="submit" class="btn-primary">Upload &amp; Consent for This Event</button>
+            <div class="mw-upload-consent-box">
+              <div style="font-family:var(--mw-font-heading);font-weight:700;font-size:1rem;margin-bottom:10px;">Event Display Consent</div>
+              <label class="mw-consent-card" for="eventConsent">
+                <input type="checkbox" id="eventConsent" name="event_consent" value="1" required>
+                <span style="font-size:0.9rem;line-height:1.45;"><?php echo mw_escape($consentStatement); ?></span>
+              </label>
+
+              <button type="submit" id="mwUploadSubmitBtn" class="mw-btn mw-btn-primary mw-btn-block" disabled>Upload and share</button>
+
+              <div class="mw-divider-top" style="text-align:center;">
+                <a href="my_photos.php?event_id=<?php echo (int) $eventRecord['id']; ?>" style="font-weight:600;font-size:0.92rem;">Reuse a photo I already uploaded</a>
+              </div>
+            </div>
+          </div>
         </form>
 
-        <script>
-          (function () {
-            const form = document.getElementById('mwUploadForm');
-            const fileInput = document.getElementById('photosInput');
-            const itemIdContainer = document.getElementById('itemIdContainer');
-            const reqIdInput = document.getElementById('clientRequestId');
-            const isBatchRetry = <?php echo $isBatchRetry ? 'true' : 'false'; ?>;
-            const isBatchTerminal = <?php echo (isset($terminalBatchSnapshot) && is_array($terminalBatchSnapshot)) ? 'true' : 'false'; ?>;
-            const preservedItemIds = <?php echo json_encode(array_values($preservedItemIds), JSON_UNESCAPED_SLASHES); ?>;
-            const batchNonce = <?php echo json_encode($batchNonce, JSON_UNESCAPED_SLASHES); ?>;
-
-            function createNonce() {
-              return Date.now().toString(36) + '_' + Math.random().toString(16).slice(2, 10);
-            }
-
-            function syncItemIds(allowPreserved) {
-              itemIdContainer.innerHTML = '';
-              if (!fileInput || !fileInput.files) {
-                return;
-              }
-              const usePreserved = Boolean(allowPreserved) && isBatchRetry && !isBatchTerminal && Array.isArray(preservedItemIds) && preservedItemIds.length === fileInput.files.length;
-              const selectionPrefix = usePreserved ? batchNonce : createNonce();
-              for (let i = 0; i < fileInput.files.length; i++) {
-                const f = fileInput.files[i];
-                const hidden = document.createElement('input');
-                hidden.type = 'hidden';
-                hidden.name = 'client_item_ids[' + i + ']';
-                if (usePreserved && typeof preservedItemIds[i] === 'string' && preservedItemIds[i] !== '') {
-                  hidden.value = preservedItemIds[i];
-                } else {
-                  const safeName = (f.name || 'file').replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 48);
-                  hidden.value = 'item_' + i + '_' + selectionPrefix + '_' + safeName;
-                }
-                itemIdContainer.appendChild(hidden);
-              }
-            }
-
-            if (fileInput) {
-              fileInput.addEventListener('change', function () {
-                const sameCountAsRetry = isBatchRetry && !isBatchTerminal && Array.isArray(preservedItemIds) && fileInput.files && preservedItemIds.length === fileInput.files.length;
-                if (!sameCountAsRetry && reqIdInput) {
-                  reqIdInput.value = 'req_' + createNonce();
-                }
-                syncItemIds(sameCountAsRetry);
-              });
-            }
-            if (form && reqIdInput && !reqIdInput.value) {
-              reqIdInput.value = 'req_' + createNonce();
-            }
-          })();
-        </script>
-      <?php endif; ?>
-    </main>
+        <script type="application/json" id="mwUploadConfig"><?php
+          echo json_encode([
+              'isBatchRetry' => $isBatchRetry,
+              'isBatchTerminal' => $isDuplicateRetryResult,
+              'hasResult' => $hasBatchResult,
+              'preservedItemIds' => array_values($preservedItemIds),
+              'batchNonce' => $batchNonce,
+              'maxBytes' => MW_MAX_UPLOAD_BYTES,
+              'maxFiles' => MW_MAX_BATCH_FILES,
+          ], JSON_UNESCAPED_SLASHES);
+        ?></script>
+        <script src="<?php echo mw_asset_href('../', 'assets/js/visitor-upload.js'); ?>"></script>
+      </main>
+    <?php endif; ?>
   </div>
 </body>
 </html>

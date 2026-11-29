@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/bootstrap.php';
 require_once __DIR__ . '/../includes/slideshow_queue.php';
+require_once __DIR__ . '/../includes/ui_layout.php';
+require_once __DIR__ . '/../includes/qr_svg.php';
 
 $rawToken = '';
 $hadQueryToken = false;
@@ -23,6 +25,7 @@ $statusNotice = '';
 $displayId = null;
 $eventConfig = null;
 $initialItems = [];
+$qrDataUri = '';
 
 if ($rawToken !== '') {
     if (preg_match('/^[0-9a-fA-F]{64}$/', $rawToken) !== 1) {
@@ -32,7 +35,7 @@ if ($rawToken !== '') {
             $pdo = mw_get_pdo();
             $tokenHash = mw_sha256_hex(strtolower($rawToken));
             $evStmt = $pdo->prepare(
-                'SELECT id, title, status, slideshow_token_hash
+                'SELECT id, title, status, slideshow_token_hash, qr_token_hash, qr_token_encrypted
                  FROM events
                  WHERE slideshow_token_hash = :hash
                  LIMIT 1'
@@ -73,7 +76,20 @@ if ($rawToken !== '') {
                         if ($evStatus === 'active') {
                             $initialItems = mw_get_eligible_slideshow_items($pdo, $eventId);
                         } else {
-                            $statusNotice = 'This event is currently paused. Waiting for administrator to resume.';
+                            $statusNotice = 'This event is currently paused. Waiting for the administrator to resume.';
+                        }
+
+                        $qrHash = (string) ($evRow['qr_token_hash'] ?? '');
+                        $qrEnc = (string) ($evRow['qr_token_encrypted'] ?? '');
+                        if ($qrHash !== '' && $qrEnc !== '') {
+                            try {
+                                $rawQrToken = mw_decrypt_event_token($qrEnc, $qrHash);
+                                $eventQrUrl = mw_build_visitor_qr_url($rawQrToken);
+                                $qrDataUri = mw_qr_svg_to_data_uri(mw_render_qr_svg($eventQrUrl, 240, 18));
+                            } catch (Throwable $qrErr) {
+                                error_log('[MemoryWall Slideshow] Could not decrypt event QR for TV corner card.');
+                                $qrDataUri = '';
+                            }
                         }
                     }
                 }
@@ -84,435 +100,136 @@ if ($rawToken !== '') {
         }
     }
 }
+
+$pageTitle = is_array($eventConfig)
+    ? ((string) $eventConfig['title'] . ' — Live Slideshow · MemoryWall')
+    : 'Live Slideshow · MemoryWall';
+
+mw_render_html_head($pageTitle, '../');
 ?>
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title><?php echo is_array($eventConfig) ? mw_escape($eventConfig['title']) . ' — Live Slideshow' : 'Live Slideshow — MemoryWall'; ?></title>
-  <style>
-    * { box-sizing: border-box; }
-    html, body {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    }
-    body.stage-body {
-      background: #0b0f19;
-      color: #f9fafb;
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-    }
-    body.entry-body {
-      background: #f4f6f9;
-      color: #1f2937;
-      padding: 40px 16px;
-    }
-    .entry-card {
-      max-width: 480px;
-      margin: 0 auto;
-      background: #ffffff;
-      border: 1px solid #e5e7eb;
-      border-radius: 10px;
-      padding: 24px;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-    }
-    .alert-error {
-      background: #fef2f2;
-      border: 1px solid #fecaca;
-      color: #991b1b;
-      border-radius: 8px;
-      padding: 12px 14px;
-      margin-bottom: 16px;
-      font-size: 0.9rem;
-    }
-    input[type="text"] {
-      width: 100%;
-      padding: 10px 12px;
-      border: 1px solid #d1d5db;
-      border-radius: 7px;
-      font-size: 0.95rem;
-      margin-bottom: 12px;
-    }
-    .btn-primary {
-      width: 100%;
-      padding: 11px 16px;
-      background: #2563eb;
-      color: #ffffff;
-      border: none;
-      border-radius: 7px;
-      font-size: 0.95rem;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .hud {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      padding: 12px 20px;
-      background: rgba(17, 24, 39, 0.92);
-      border-bottom: 1px solid #1f2937;
-      z-index: 2;
-    }
-    .hud-title {
-      font-size: 1.1rem;
-      font-weight: 700;
-      margin: 0;
-    }
-    .hud-meta {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      font-size: 0.86rem;
-      color: #d1d5db;
-    }
-    .hud-btn {
-      padding: 6px 12px;
-      border-radius: 6px;
-      border: 1px solid #4b5563;
-      background: #1f2937;
-      color: #f9fafb;
-      font-size: 0.82rem;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .stage {
-      flex: 1 1 auto;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      position: relative;
-      padding: 20px;
-      min-height: 0;
-    }
-    .stage img {
-      max-width: 100%;
-      max-height: 100%;
-      object-fit: contain;
-      border-radius: 8px;
-      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
-      display: none;
-    }
-    .empty-state {
-      text-align: center;
-      max-width: 520px;
-      color: #d1d5db;
-      padding: 28px;
-      border: 1px dashed #374151;
-      border-radius: 12px;
-      background: rgba(17, 24, 39, 0.6);
-    }
-    .caption-bar {
-      padding: 12px 22px;
-      background: rgba(17, 24, 39, 0.92);
-      border-top: 1px solid #1f2937;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      font-size: 0.96rem;
-    }
-    .badge {
-      display: inline-block;
-      padding: 3px 9px;
-      border-radius: 999px;
-      font-size: 0.78rem;
-      font-weight: 700;
-      background: #065f46;
-      color: #ecfdf5;
-    }
-    .badge-paused { background: #92400e; color: #fffbeb; }
-    .badge-ended { background: #991b1b; color: #fef2f2; }
-  </style>
-</head>
 <?php if ($displayId === null || !is_array($eventConfig)): ?>
-<body class="entry-body">
-  <main class="entry-card">
-    <h1 style="margin:0 0 8px;font-size:1.35rem;">Open Event Slideshow</h1>
-    <p style="margin:0 0 18px;color:#4b5563;font-size:0.92rem;">Open a valid event slideshow link or enter the event's 64-character slideshow token.</p>
+<body class="mw-visitor-page mw-visitor-page-centered">
+  <main class="mw-visitor-shell mw-visitor-shell-narrow" role="main">
+    <div class="mw-card">
+      <div class="mw-brand-pill" style="margin-bottom:14px;">
+        <?php echo mw_svg_icon('tv'); ?>
+        <span>MemoryWall &middot; Live Display</span>
+      </div>
+      <h1 class="mw-page-title">Live Slideshow</h1>
+      <p class="mw-subtitle">Open the display link provided by your event host, or enter the 64-character slideshow access token below.</p>
 
-    <?php if ($errorMessage !== ''): ?>
-      <div class="alert-error" role="alert"><?php echo mw_escape($errorMessage); ?></div>
-    <?php endif; ?>
+      <?php if ($errorMessage !== ''): ?>
+        <div class="mw-alert mw-alert-error" role="alert">
+          <?php echo mw_svg_icon('alert'); ?>
+          <div class="mw-alert-body">
+            <p class="mw-alert-title">Display Unavailable</p>
+            <div><?php echo mw_escape($errorMessage); ?></div>
+          </div>
+        </div>
+      <?php endif; ?>
 
-    <form method="post" action="index.php" novalidate>
-      <?php echo mw_csrf_input(); ?>
-      <label for="tokenInput" style="display:block;font-weight:600;font-size:0.9rem;margin-bottom:6px;">Slideshow Access Token</label>
-      <input type="text" id="tokenInput" name="token" placeholder="Enter 64-character slideshow token" required>
-      <button type="submit" class="btn-primary">Launch Slideshow Display</button>
-    </form>
+      <form method="post" action="index.php" class="mw-stack">
+        <?php echo mw_csrf_input(); ?>
+        <div class="mw-field" style="margin-bottom:4px;">
+          <label for="tokenInput" class="mw-label">Slideshow Access Token</label>
+          <input
+            type="text"
+            id="tokenInput"
+            name="token"
+            class="mw-input"
+            placeholder="Paste 64-character slideshow token"
+            autocomplete="off"
+            required
+          >
+        </div>
+        <button type="submit" class="mw-btn mw-btn-primary mw-btn-block">
+          <?php echo mw_svg_icon('tv'); ?>
+          <span>Launch Slideshow Display</span>
+        </button>
+      </form>
+    </div>
   </main>
 </body>
 <?php else: ?>
-<body class="stage-body">
-  <header class="hud">
-    <h1 class="hud-title"><?php echo mw_escape((string) $eventConfig['title']); ?></h1>
-    <div class="hud-meta">
-      <span id="statusBadge" class="badge <?php echo $eventConfig['status'] === 'paused' ? 'badge-paused' : ''; ?>">
-        <?php echo mw_escape(strtoupper((string) $eventConfig['status'])); ?>
+<?php
+  $bootPayload = [
+      'displayId' => (int) $displayId,
+      'eventStatus' => (string) $eventConfig['status'],
+      'slideDurationSeconds' => (int) $eventConfig['slide_duration_seconds'],
+      'initialItems' => $initialItems,
+  ];
+  $bootJson = json_encode(
+      $bootPayload,
+      JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+  );
+  if (!is_string($bootJson)) {
+      $bootJson = '{}';
+  }
+?>
+<body class="mw-tv-body">
+  <main class="mw-tv-main" role="main" aria-label="Live event slideshow">
+    <div class="mw-tv-top-pill">
+      <span class="mw-badge <?php echo $eventConfig['status'] === 'paused' ? 'mw-badge-warning' : 'mw-badge-success'; ?>">
+        <?php echo $eventConfig['status'] === 'paused' ? 'Paused' : 'Live'; ?>
       </span>
-      <span id="durationLabel">Duration: <?php echo (int) $eventConfig['slide_duration_seconds']; ?>s</span>
-      <span id="queueLabel">Queue: <?php echo count($initialItems); ?> eligible</span>
-      <button type="button" id="fullscreenBtn" class="hud-btn">Fullscreen</button>
+      <button type="button" id="fullscreenBtn" class="mw-tv-fs-btn">Fullscreen</button>
     </div>
-  </header>
 
-  <main class="stage">
-    <img id="slideImage" alt="Event slideshow photo">
-    <div id="emptyState" class="empty-state">
-      <h2 id="emptyHeading" style="margin:0 0 8px;font-size:1.2rem;">
-        <?php echo $statusNotice !== '' ? 'Slideshow Paused' : 'Waiting for Photos'; ?>
+    <img id="slideImage" class="mw-tv-photo" alt="Event slideshow photo">
+
+    <div id="emptyState" class="mw-tv-empty">
+      <h2 id="emptyHeading">
+        <?php echo $statusNotice !== '' ? 'Slideshow paused' : 'Waiting for the first photo'; ?>
       </h2>
-      <p id="emptyMessage" style="margin:0;font-size:0.95rem;line-height:1.45;">
-        <?php echo $statusNotice !== '' ? mw_escape($statusNotice) : 'Consented visitor photos for this event will appear here automatically.'; ?>
+      <p id="emptyMessage">
+        <?php echo $statusNotice !== '' ? mw_escape($statusNotice) : 'Scan the QR code to upload and share your photo to this event.'; ?>
       </p>
+    </div>
+
+    <div id="slideOverlay" class="mw-tv-overlay" style="display:none;">
+      <div class="mw-tv-overlay-row">
+        <div>
+          <h1 class="mw-tv-event-title"><?php echo mw_escape((string) $eventConfig['title']); ?></h1>
+          <p id="slideSharedBy" class="mw-tv-shared-by">Shared by Visitor</p>
+        </div>
+        <span class="mw-badge mw-badge-neutral" style="background:rgba(255,255,255,0.14);color:#FBF8F3;border-color:rgba(255,255,255,0.22);">
+          <?php echo (int) $eventConfig['slide_duration_seconds']; ?>s per photo
+        </span>
+      </div>
+      <div class="mw-tv-progress-track" aria-hidden="true">
+        <div id="slideProgressFill" class="mw-tv-progress-fill"></div>
+      </div>
     </div>
   </main>
 
-  <footer class="caption-bar">
-    <div id="slideCaption">Ready</div>
-    <div id="pollStatus" style="font-size:0.8rem;color:#9ca3af;">Live updates active</div>
-  </footer>
+  <aside class="mw-tv-side" aria-label="Upcoming photos and event QR code">
+    <div style="min-height:0;display:flex;flex-direction:column;flex:1 1 auto;">
+      <h2 class="mw-tv-upnext-title">
+        <span>Up next</span>
+        <span id="upNextCount"><?php echo count($initialItems); ?></span>
+      </h2>
+      <div id="upNextList" class="mw-tv-upnext-list"></div>
+    </div>
 
-  <?php if ($hadQueryToken): ?>
+    <div class="mw-tv-qr-card">
+      <?php if ($qrDataUri !== ''): ?>
+        <img src="<?php echo mw_escape($qrDataUri); ?>" alt="QR code to add photos to this event">
+        <p class="mw-tv-qr-label">Scan to add your photos</p>
+      <?php else: ?>
+        <p class="mw-tv-qr-label">QR unavailable</p>
+        <p class="mw-help" style="margin:4px 0 0;color:#5B5870;">Generate a visitor QR in Event Settings to display it here.</p>
+      <?php endif; ?>
+    </div>
+  </aside>
+
+  <script type="application/json" id="mwSlideshowBoot"><?php echo $bootJson; ?></script>
   <script>
-    if (window.history && typeof window.history.replaceState === 'function') {
+    const displayId = <?php echo (int) $displayId; ?>;
+    if (window.history && typeof window.history.replaceState === 'function' && <?php echo $hadQueryToken ? 'true' : 'false'; ?>) {
       window.history.replaceState({}, document.title, window.location.pathname);
     }
   </script>
-  <?php endif; ?>
-
-  <script>
-    (function () {
-      const displayId = <?php echo (int) $displayId; ?>;
-      let eventStatus = <?php echo json_encode((string) $eventConfig['status']); ?>;
-      let slideDurationSeconds = <?php echo (int) $eventConfig['slide_duration_seconds']; ?>;
-      let eligibleOrder = <?php echo json_encode($initialItems, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE); ?>;
-
-      let pendingQueue = eligibleOrder.slice();
-      let currentSlide = null;
-      let displayedIds = new Set();
-      let slideTimer = null;
-      let pollInFlight = false;
-
-      const imgEl = document.getElementById('slideImage');
-      const emptyEl = document.getElementById('emptyState');
-      const emptyHeadingEl = document.getElementById('emptyHeading');
-      const emptyMsgEl = document.getElementById('emptyMessage');
-      const captionEl = document.getElementById('slideCaption');
-      const queueLabelEl = document.getElementById('queueLabel');
-      const durationLabelEl = document.getElementById('durationLabel');
-      const statusBadgeEl = document.getElementById('statusBadge');
-      const pollStatusEl = document.getElementById('pollStatus');
-      const fullscreenBtn = document.getElementById('fullscreenBtn');
-
-      function updateHud() {
-        durationLabelEl.textContent = 'Duration: ' + slideDurationSeconds + 's';
-        queueLabelEl.textContent = 'Eligible: ' + eligibleOrder.length + ' · Pending: ' + pendingQueue.length;
-        statusBadgeEl.textContent = String(eventStatus).toUpperCase();
-        statusBadgeEl.className = 'badge' + (eventStatus === 'paused' ? ' badge-paused' : (eventStatus === 'ended' || eventStatus === 'revoked' ? ' badge-ended' : ''));
-      }
-
-      function showEmpty(heading, message) {
-        if (slideTimer !== null) {
-          clearTimeout(slideTimer);
-          slideTimer = null;
-        }
-        currentSlide = null;
-        imgEl.style.display = 'none';
-        imgEl.removeAttribute('src');
-        emptyHeadingEl.textContent = heading;
-        emptyMsgEl.textContent = message;
-        emptyEl.style.display = 'block';
-        captionEl.textContent = heading;
-        updateHud();
-      }
-
-      function displaySlide(slide) {
-        if (slideTimer !== null) {
-          clearTimeout(slideTimer);
-          slideTimer = null;
-        }
-        currentSlide = slide;
-        displayedIds.add(slide.association_id);
-
-        emptyEl.style.display = 'none';
-        imgEl.style.display = 'block';
-        imgEl.src = 'media.php?display_id=' + encodeURIComponent(displayId) + '&association_id=' + encodeURIComponent(slide.association_id) + '&t=' + Date.now();
-        captionEl.textContent = 'Shared by ' + slide.visitor_display_name;
-        updateHud();
-
-        slideTimer = setTimeout(function () {
-          advanceSlide();
-        }, Math.max(1, slideDurationSeconds) * 1000);
-      }
-
-      function advanceSlide() {
-        if (eventStatus !== 'active') {
-          if (eventStatus === 'paused') {
-            showEmpty('Slideshow Paused', 'This event is currently paused. Waiting for administrator to resume.');
-          } else if (eventStatus === 'revoked') {
-            showEmpty('Display Access Revoked', 'This slideshow link was regenerated or revoked by an administrator.');
-          } else {
-            showEmpty('Event Ended', 'This event has ended. Slideshow playback is closed.');
-          }
-          return;
-        }
-
-        if (pendingQueue.length > 0) {
-          const next = pendingQueue.shift();
-          displaySlide(next);
-          return;
-        }
-
-        if (eligibleOrder.length === 0) {
-          showEmpty('Waiting for Photos', 'Consented visitor photos for this event will appear here automatically.');
-          return;
-        }
-
-        // Start a new repeat cycle only after all pending photos have been shown
-        displayedIds.clear();
-        pendingQueue = eligibleOrder.slice();
-        const nextCycleSlide = pendingQueue.shift();
-        displaySlide(nextCycleSlide);
-      }
-
-      function getKnownIds() {
-        const known = new Set(displayedIds);
-        if (currentSlide !== null) {
-          known.add(currentSlide.association_id);
-        }
-        for (let i = 0; i < pendingQueue.length; i++) {
-          known.add(pendingQueue[i].association_id);
-        }
-        return Array.from(known);
-      }
-
-      function applyPollUpdate(data) {
-        if (!data || !data.ok) {
-          if (data && data.error === 'REVOKED') {
-            eventStatus = 'revoked';
-            eligibleOrder = [];
-            pendingQueue = [];
-            displayedIds.clear();
-            showEmpty('Display Access Revoked', 'This slideshow link was regenerated or revoked by an administrator.');
-          }
-          return;
-        }
-
-        eventStatus = data.event_status || eventStatus;
-        if (typeof data.slide_duration_seconds === 'number' && data.slide_duration_seconds > 0) {
-          slideDurationSeconds = data.slide_duration_seconds;
-        }
-        eligibleOrder = Array.isArray(data.eligible_order) ? data.eligible_order : [];
-
-        const newlyIneligible = new Set(Array.isArray(data.newly_ineligible_ids) ? data.newly_ineligible_ids : []);
-        if (newlyIneligible.size > 0) {
-          pendingQueue = pendingQueue.filter(function (item) {
-            return !newlyIneligible.has(item.association_id);
-          });
-          newlyIneligible.forEach(function (id) {
-            displayedIds.delete(id);
-          });
-          if (currentSlide !== null && newlyIneligible.has(currentSlide.association_id)) {
-            currentSlide = null;
-            if (slideTimer !== null) {
-              clearTimeout(slideTimer);
-              slideTimer = null;
-            }
-            imgEl.style.display = 'none';
-            imgEl.removeAttribute('src');
-            advanceSlide();
-            return;
-          }
-        }
-
-        if (eventStatus !== 'active') {
-          if (currentSlide !== null || pendingQueue.length > 0) {
-            pendingQueue = [];
-            displayedIds.clear();
-            advanceSlide();
-            return;
-          }
-          updateHud();
-          return;
-        }
-
-        const newlyEligible = Array.isArray(data.newly_eligible) ? data.newly_eligible : [];
-        if (newlyEligible.length > 0) {
-          const existingPendingIds = new Set(pendingQueue.map(function (item) { return item.association_id; }));
-          const toPrepend = newlyEligible.filter(function (item) {
-            if (currentSlide !== null && currentSlide.association_id === item.association_id) {
-              return false;
-            }
-            return !existingPendingIds.has(item.association_id);
-          });
-          if (toPrepend.length > 0) {
-            // New arrivals join the front of the pending queue without interrupting the current photo
-            pendingQueue = toPrepend.concat(pendingQueue);
-          }
-        }
-
-        if (currentSlide === null && pendingQueue.length > 0) {
-          advanceSlide();
-        } else {
-          updateHud();
-        }
-      }
-
-      function pollServer() {
-        if (pollInFlight || eventStatus === 'revoked' || eventStatus === 'ended') {
-          return;
-        }
-        pollInFlight = true;
-        const knownParam = getKnownIds().join(',');
-        fetch('poll.php?display_id=' + encodeURIComponent(displayId) + '&known_ids=' + encodeURIComponent(knownParam), {
-          credentials: 'same-origin',
-          cache: 'no-store'
-        })
-          .then(function (resp) {
-            return resp.json().catch(function () { return null; });
-          })
-          .then(function (data) {
-            pollStatusEl.textContent = 'Synced at ' + new Date().toLocaleTimeString();
-            applyPollUpdate(data);
-          })
-          .catch(function () {
-            pollStatusEl.textContent = 'Connection issue — retrying...';
-          })
-          .finally(function () {
-            pollInFlight = false;
-          });
-      }
-
-      if (imgEl) {
-        imgEl.addEventListener('error', function () {
-          if (currentSlide !== null) {
-            advanceSlide();
-          }
-        });
-      }
-
-      if (fullscreenBtn) {
-        fullscreenBtn.addEventListener('click', function () {
-          if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
-            document.documentElement.requestFullscreen().catch(function () {});
-          } else if (document.fullscreenElement && document.exitFullscreen) {
-            document.exitFullscreen().catch(function () {});
-          }
-        });
-      }
-
-      advanceSlide();
-      setInterval(pollServer, 3000);
-    })();
-  </script>
+  <script src="<?php echo mw_asset_href('../', 'assets/js/slideshow.js'); ?>"></script>
 </body>
 <?php endif; ?>
 </html>

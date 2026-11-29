@@ -19,7 +19,6 @@ $startsAtInput = '';
 $endsAtInput = '';
 $createdEventFlash = null;
 
-// Consume one-time flash result from PRG redirect (never persisted to DB or logs)
 if ($_SERVER['REQUEST_METHOD'] !== 'POST' && !empty($_SESSION['mw_admin_created_event_flash']) && is_array($_SESSION['mw_admin_created_event_flash'])) {
     $createdEventFlash = $_SESSION['mw_admin_created_event_flash'];
     unset($_SESSION['mw_admin_created_event_flash']);
@@ -127,7 +126,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             if ($committedEventId !== null && $visitorQrLink !== null) {
-                // Transaction already committed; store transient PRG display payload and redirect
+                $slideshowUrl = mw_build_slideshow_url($rawSlideshowToken);
+                if (!isset($_SESSION['mw_admin_last_slideshow_links']) || !is_array($_SESSION['mw_admin_last_slideshow_links'])) {
+                    $_SESSION['mw_admin_last_slideshow_links'] = [];
+                }
+                $_SESSION['mw_admin_last_slideshow_links'][$committedEventId] = $slideshowUrl;
+
                 $_SESSION['mw_admin_created_event_flash'] = [
                     'id' => $committedEventId,
                     'title' => $titleInput,
@@ -138,7 +142,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'raw_qr_token' => $rawQrToken,
                     'raw_slideshow_token' => $rawSlideshowToken,
                     'visitor_qr_link' => $visitorQrLink,
-                    'slideshow_link' => mw_build_slideshow_url($rawSlideshowToken),
+                    'slideshow_link' => $slideshowUrl,
                 ];
 
                 header('Location: create_event.php?created=1');
@@ -147,240 +151,93 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 }
+
+$pendingDeletionCount = 0;
+try {
+    $pendingDeletionCount = (int) mw_get_pdo()->query("SELECT COUNT(*) FROM photos WHERE deletion_status = 'pending'")->fetchColumn();
+} catch (Throwable $e) {
+}
+
+mw_render_html_head('Create Event — MemoryWall Admin', '../');
+mw_render_admin_shell_start('events', $adminUsername, $pendingDeletionCount);
 ?>
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Create Event — MemoryWall Admin</title>
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      background: #f4f6f9;
-      color: #1f2937;
-      padding: 24px 16px;
-    }
-    .container { max-width: 680px; margin: 0 auto; }
-    .topbar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      background: #ffffff;
-      border: 1px solid #e5e7eb;
-      border-radius: 10px;
-      padding: 16px 20px;
-      margin-bottom: 18px;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-    }
-    .topbar-title { margin: 0; font-size: 1.05rem; font-weight: 700; }
-    .topbar-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .link-btn {
-      padding: 8px 12px;
-      background: #ffffff;
-      color: #2563eb;
-      border: 1px solid #d1d5db;
-      border-radius: 7px;
-      text-decoration: none;
-      font-size: 0.88rem;
-      font-weight: 600;
-    }
-    .btn-logout {
-      padding: 8px 12px;
-      background: #ffffff;
-      color: #374151;
-      border: 1px solid #d1d5db;
-      border-radius: 7px;
-      font-size: 0.88rem;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .card {
-      background: #ffffff;
-      border: 1px solid #e5e7eb;
-      border-radius: 10px;
-      padding: 22px;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-      margin-bottom: 18px;
-    }
-    h1 { margin: 0 0 6px; font-size: 1.35rem; }
-    .subtitle { margin: 0 0 18px; color: #4b5563; font-size: 0.92rem; }
-    .alert-error {
-      background: #fef2f2;
-      border: 1px solid #fecaca;
-      color: #991b1b;
-      border-radius: 8px;
-      padding: 12px 14px;
-      margin-bottom: 16px;
-      font-size: 0.9rem;
-    }
-    .alert-error ul { margin: 0; padding-left: 18px; }
-    .alert-warn {
-      background: #fffbeb;
-      border: 1px solid #fde68a;
-      color: #92400e;
-      border-radius: 8px;
-      padding: 12px 14px;
-      margin-bottom: 16px;
-      font-size: 0.9rem;
-    }
-    .alert-info {
-      background: #eff6ff;
-      border: 1px solid #bfdbfe;
-      color: #1e40af;
-      border-radius: 8px;
-      padding: 12px 14px;
-      margin-bottom: 16px;
-      font-size: 0.88rem;
-      line-height: 1.45;
-    }
-    .alert-success {
-      background: #f0fdf4;
-      border: 1px solid #bbf7d0;
-      color: #166534;
-      border-radius: 8px;
-      padding: 14px 16px;
-      margin-bottom: 16px;
-      font-size: 0.92rem;
-    }
-    .field { margin-bottom: 14px; }
-    label { display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 6px; }
-    .hint { display: block; font-size: 0.78rem; color: #6b7280; margin-top: 4px; }
-    input[type="text"], input[type="datetime-local"], select {
-      width: 100%;
-      padding: 10px 12px;
-      border: 1px solid #d1d5db;
-      border-radius: 7px;
-      font-size: 0.95rem;
-      background: #ffffff;
-    }
-    .btn-primary {
-      width: 100%;
-      padding: 11px 16px;
-      background: #2563eb;
-      color: #ffffff;
-      border: none;
-      border-radius: 7px;
-      font-size: 0.95rem;
-      font-weight: 600;
-      cursor: pointer;
-      margin-top: 6px;
-    }
-    .btn-primary:hover { background: #1d4ed8; }
-    .sm-btn {
-      padding: 6px 10px;
-      background: #2563eb;
-      color: #ffffff;
-      border: 1px solid #2563eb;
-      border-radius: 6px;
-      font-size: 0.84rem;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .sm-btn:hover { background: #1d4ed8; }
-    .token-box {
-      background: #f9fafb;
-      border: 1px solid #d1d5db;
-      border-radius: 8px;
-      padding: 12px;
-      margin-top: 12px;
-      font-size: 0.86rem;
-      word-break: break-all;
-    }
-    .qr-wrap {
-      margin-top: 14px;
-      padding: 14px;
-      background: #ffffff;
-      border: 1px solid #e5e7eb;
-      border-radius: 8px;
-      text-align: center;
-    }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <header class="topbar">
-      <p class="topbar-title">Admin: <?php echo mw_escape($adminUsername); ?></p>
-      <div class="topbar-actions">
-        <a href="events.php" class="link-btn">Manage Events</a>
-        <a href="../index.php" class="link-btn">Home</a>
-        <form method="post" action="logout.php">
-          <?php echo mw_csrf_input(); ?>
-          <button type="submit" class="btn-logout">Log Out</button>
-        </form>
-      </div>
-    </header>
+  <div class="mw-page-header">
+    <div>
+      <h1 class="mw-page-title">Create Event</h1>
+      <p class="mw-subtitle" style="margin-bottom:0;">Create a new event with default 10-second slideshow duration and encrypted visitor QR persistence. Dates are in <strong>UTC</strong>.</p>
+    </div>
+    <div class="mw-page-actions">
+      <a href="events.php" class="mw-btn mw-btn-secondary">Back to Events</a>
+    </div>
+  </div>
 
-    <?php if (is_array($createdEventFlash)): ?>
-      <?php
-      echo mw_render_visitor_access_panel(
-          $createdEventFlash,
-          $qrSvgHtml,
-          $qrRenderError,
-          [
-              'banner_heading' => 'Event Created',
-              'show_schedule' => true,
-              'show_slideshow_token' => true,
-              'fallback_details_url' => 'edit_event.php?id=' . (int) ($createdEventFlash['id'] ?? 0),
-          ]
-      );
-      ?>
-    <?php endif; ?>
+  <?php if (is_array($createdEventFlash)): ?>
+    <?php
+    echo mw_render_visitor_access_panel(
+        $createdEventFlash,
+        $qrSvgHtml,
+        $qrRenderError,
+        [
+            'banner_heading' => 'Event Created',
+            'show_schedule' => true,
+            'show_slideshow_token' => true,
+            'fallback_details_url' => 'edit_event.php?id=' . (int) ($createdEventFlash['id'] ?? 0),
+        ]
+    );
+    ?>
+  <?php endif; ?>
 
-    <main class="card">
-      <h1>Create Event</h1>
-      <p class="subtitle">Create a new event with default slideshow settings (10 seconds) and generated access tokens. All date/time inputs are interpreted in <strong>UTC</strong>.</p>
+  <section class="mw-card mw-admin-form-card">
+    <h2 class="mw-section-title">Event Details</h2>
+    <p class="mw-subtitle">Only <strong>Active</strong> events allow visitor QR entry and photo uploads.</p>
 
-      <?php if (!empty($errors)): ?>
-        <div class="alert-error" role="alert">
-          <ul>
+    <?php if (!empty($errors)): ?>
+      <div class="mw-alert mw-alert-error" role="alert">
+        <?php echo mw_svg_icon('alert'); ?>
+        <div class="mw-alert-body">
+          <ul style="margin:0;">
             <?php foreach ($errors as $err): ?>
               <li><?php echo mw_escape($err); ?></li>
             <?php endforeach; ?>
           </ul>
         </div>
-      <?php endif; ?>
+      </div>
+    <?php endif; ?>
 
-      <form method="post" action="create_event.php" novalidate>
-        <?php echo mw_csrf_input(); ?>
+    <form method="post" action="create_event.php" novalidate>
+      <?php echo mw_csrf_input(); ?>
 
-        <div class="field">
-          <label for="title">Event Name</label>
-          <input type="text" id="title" name="title" value="<?php echo mw_escape($titleInput); ?>" required maxlength="150">
-          <span class="hint">2–150 characters.</span>
+      <div class="mw-field">
+        <label for="title" class="mw-label">Event Name</label>
+        <input type="text" id="title" name="title" class="mw-input" value="<?php echo mw_escape($titleInput); ?>" required maxlength="150">
+        <span class="mw-hint">2–150 characters.</span>
+      </div>
+
+      <div class="mw-field">
+        <label for="status" class="mw-label">Initial Event Status</label>
+        <select id="status" name="status" class="mw-select">
+          <?php foreach (['draft', 'active', 'paused', 'ended'] as $st): ?>
+            <option value="<?php echo mw_escape($st); ?>"<?php echo $statusInput === $st ? ' selected' : ''; ?>>
+              <?php echo mw_escape(ucfirst($st)); ?>
+            </option>
+          <?php endforeach; ?>
+        </select>
+      </div>
+
+      <div class="mw-form-grid-2">
+        <div class="mw-field">
+          <label for="starts_at" class="mw-label">Start Date/Time (Optional, UTC)</label>
+          <input type="datetime-local" id="starts_at" name="starts_at" class="mw-input" value="<?php echo mw_escape($startsAtInput); ?>">
         </div>
 
-        <div class="field">
-          <label for="status">Initial Event Status</label>
-          <select id="status" name="status">
-            <?php foreach (['draft', 'active', 'paused', 'ended'] as $st): ?>
-              <option value="<?php echo mw_escape($st); ?>"<?php echo $statusInput === $st ? ' selected' : ''; ?>>
-                <?php echo mw_escape(ucfirst($st)); ?>
-              </option>
-            <?php endforeach; ?>
-          </select>
-          <span class="hint">Only active events allow visitor QR entry and photo uploads.</span>
+        <div class="mw-field">
+          <label for="ends_at" class="mw-label">End Date/Time (Optional, UTC)</label>
+          <input type="datetime-local" id="ends_at" name="ends_at" class="mw-input" value="<?php echo mw_escape($endsAtInput); ?>">
         </div>
+      </div>
 
-        <div class="field">
-          <label for="starts_at">Start Date/Time (Optional, UTC)</label>
-          <input type="datetime-local" id="starts_at" name="starts_at" value="<?php echo mw_escape($startsAtInput); ?>">
-          <span class="hint">Enter in UTC (YYYY-MM-DDTHH:MM).</span>
-        </div>
-
-        <div class="field">
-          <label for="ends_at">End Date/Time (Optional, UTC)</label>
-          <input type="datetime-local" id="ends_at" name="ends_at" value="<?php echo mw_escape($endsAtInput); ?>">
-          <span class="hint">Enter in UTC (YYYY-MM-DDTHH:MM); must not be earlier than start date/time.</span>
-        </div>
-
-        <button type="submit" class="btn-primary">Create Event &amp; Generate QR Access</button>
-      </form>
-    </main>
-  </div>
-</body>
-</html>
+      <button type="submit" class="mw-btn mw-btn-primary">Create Event &amp; Generate QR Access</button>
+    </form>
+  </section>
+<?php
+mw_render_admin_shell_end();

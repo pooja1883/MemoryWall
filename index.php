@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/includes/bootstrap.php';
+require_once __DIR__ . '/includes/ui_layout.php';
 
 if (!empty($_SESSION['mw_visitor_authenticated']) && !empty($_SESSION['mw_visitor_id'])) {
     $visitorId = mw_parse_positive_int($_SESSION['mw_visitor_id']);
@@ -11,86 +12,54 @@ if (!empty($_SESSION['mw_visitor_authenticated']) && !empty($_SESSION['mw_visito
     }
     $_SESSION = [];
 }
+
+mw_render_html_head('MemoryWall — Event Photo Sharing & Live Slideshow', '');
 ?>
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MemoryWall — Event Photo Sharing &amp; Live Slideshow</title>
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      background: #f4f6f9;
-      color: #1f2937;
-      padding: 40px 16px;
-    }
-    .card {
-      max-width: 480px;
-      margin: 0 auto;
-      background: #ffffff;
-      border: 1px solid #e5e7eb;
-      border-radius: 10px;
-      padding: 28px 24px;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-      text-align: center;
-    }
-    h1 {
-      margin: 0 0 8px;
-      font-size: 1.6rem;
-    }
-    .subtitle {
-      margin: 0 0 24px;
-      color: #4b5563;
-      font-size: 0.95rem;
-      line-height: 1.5;
-    }
-    .actions {
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
-    .btn-primary {
-      display: block;
-      width: 100%;
-      padding: 11px 16px;
-      background: #2563eb;
-      color: #ffffff;
-      border-radius: 7px;
-      text-decoration: none;
-      font-size: 0.95rem;
-      font-weight: 600;
-    }
-    .btn-primary:hover {
-      background: #1d4ed8;
-    }
-    .btn-secondary {
-      display: block;
-      width: 100%;
-      padding: 11px 16px;
-      background: #ffffff;
-      color: #2563eb;
-      border: 1px solid #d1d5db;
-      border-radius: 7px;
-      text-decoration: none;
-      font-size: 0.95rem;
-      font-weight: 600;
-    }
-    .btn-secondary:hover {
-      background: #f9fafb;
-    }
-  </style>
-</head>
-<body>
-  <main class="card">
-    <h1>MemoryWall</h1>
-    <p class="subtitle">Sign in or create a visitor account to enter an active event via QR link or token and contribute photos to the live slideshow.</p>
-    <div class="actions">
-      <a href="visitor/login.php" class="btn-primary">Visitor Login</a>
-      <a href="visitor/register.php" class="btn-secondary">Create Visitor Account</a>
-      <a href="admin/login.php" class="btn-secondary">Administrator Login</a>
+<body class="mw-visitor-page mw-visitor-page-centered">
+  <main class="mw-visitor-shell">
+    <div class="mw-visitor-split">
+      <section class="mw-split-aside">
+        <div class="mw-card" style="text-align:left;">
+          <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;">
+            <span class="mw-brand-dot mw-brand-dot-lg">
+              <?php echo mw_svg_icon('camera', 'mw-icon-lg'); ?>
+            </span>
+            <div>
+              <h1 class="mw-page-title" style="margin-bottom:2px;">MemoryWall</h1>
+              <div class="mw-muted" style="font-size:0.88rem;">Event Photo Sharing &amp; Live Slideshow</div>
+            </div>
+          </div>
+          <p class="mw-subtitle" style="margin-bottom:0;">
+            Sign in or create a visitor account to scan an event QR code, upload photos with event-specific consent, and watch the live display.
+          </p>
+
+          <ul class="mw-hero-points">
+            <li>
+              <?php echo mw_svg_icon('qr', 'mw-icon-sm'); ?>
+              <span><strong>Event-specific QR access:</strong> Every event issues its own secure access link and QR code.</span>
+            </li>
+            <li>
+              <?php echo mw_svg_icon('check', 'mw-icon-sm'); ?>
+              <span><strong>Fresh consent per event:</strong> Sharing at one event never auto-enables display at another.</span>
+            </li>
+            <li>
+              <?php echo mw_svg_icon('tv', 'mw-icon-sm'); ?>
+              <span><strong>Real-time slideshow display:</strong> Consented photos appear live on the venue screen.</span>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="mw-card">
+        <h2 class="mw-section-title">Get Started</h2>
+        <p class="mw-subtitle">Choose how you would like to continue.</p>
+
+        <div class="mw-stack">
+          <a href="visitor/login.php" class="mw-btn mw-btn-primary mw-btn-block">Visitor Login</a>
+          <a href="visitor/register.php" class="mw-btn mw-btn-secondary mw-btn-block">Create Visitor Account</a>
+          <a href="admin/login.php" class="mw-btn mw-btn-navy mw-btn-block">Administrator Login</a>
+        </div>
+      </section>
     </div>
   </main>
 </body>

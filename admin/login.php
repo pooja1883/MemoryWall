@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/admin_auth.php';
+require_once __DIR__ . '/../includes/ui_layout.php';
 
 if (mw_is_admin_authenticated()) {
     header('Location: events.php');
@@ -44,109 +45,65 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 }
+
+mw_render_html_head('Administrator Login — MemoryWall', '../');
 ?>
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Administrator Login — MemoryWall</title>
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      background: #f4f6f9;
-      color: #1f2937;
-      padding: 24px 16px;
-    }
-    .card {
-      max-width: 420px;
-      margin: 0 auto;
-      background: #ffffff;
-      border: 1px solid #e5e7eb;
-      border-radius: 10px;
-      padding: 24px;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-    }
-    h1 { margin: 0 0 6px; font-size: 1.45rem; }
-    .subtitle { margin: 0 0 20px; color: #4b5563; font-size: 0.92rem; }
-    .alert-error {
-      background: #fef2f2;
-      border: 1px solid #fecaca;
-      color: #991b1b;
-      border-radius: 8px;
-      padding: 12px 14px;
-      margin-bottom: 16px;
-      font-size: 0.9rem;
-    }
-    .alert-error ul { margin: 0; padding-left: 18px; }
-    .field { margin-bottom: 14px; }
-    label { display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 6px; }
-    input[type="text"], input[type="password"] {
-      width: 100%;
-      padding: 10px 12px;
-      border: 1px solid #d1d5db;
-      border-radius: 7px;
-      font-size: 0.95rem;
-    }
-    .btn-primary {
-      width: 100%;
-      padding: 11px 14px;
-      background: #2563eb;
-      color: #ffffff;
-      border: none;
-      border-radius: 7px;
-      font-size: 0.95rem;
-      font-weight: 600;
-      cursor: pointer;
-      margin-top: 6px;
-    }
-    .btn-primary:hover { background: #1d4ed8; }
-    .footer-links {
-      margin-top: 18px;
-      text-align: center;
-      font-size: 0.88rem;
-      color: #4b5563;
-    }
-    .footer-links a { color: #2563eb; text-decoration: none; font-weight: 600; }
-  </style>
-</head>
-<body>
-  <main class="card">
-    <h1>Administrator Login</h1>
-    <p class="subtitle">Sign in with your administrator credentials. Administrator accounts are provisioned via CLI or database setup.</p>
-
-    <?php if (!empty($errors)): ?>
-      <div class="alert-error" role="alert">
-        <ul>
-          <?php foreach ($errors as $err): ?>
-            <li><?php echo mw_escape($err); ?></li>
-          <?php endforeach; ?>
-        </ul>
+<body class="mw-admin-login-page">
+  <div class="mw-admin-login-wrap">
+    <section class="mw-admin-login-intro">
+      <div style="display:inline-flex;align-items:center;gap:10px;margin-bottom:18px;">
+        <span class="mw-brand-dot" style="width:40px;height:40px;border-radius:12px;">
+          <?php echo mw_svg_icon('camera'); ?>
+        </span>
+        <span style="font-family:var(--mw-font-heading);font-weight:700;font-size:1.35rem;">MemoryWall</span>
       </div>
-    <?php endif; ?>
-
-    <form method="post" action="login.php" novalidate>
-      <?php echo mw_csrf_input(); ?>
-
-      <div class="field">
-        <label for="username">Admin Username</label>
-        <input type="text" id="username" name="username" value="<?php echo mw_escape($usernameInput); ?>" required autocomplete="username">
+      <h1 class="mw-page-title" style="font-size:2.1rem;margin-bottom:12px;">Event &amp; Slideshow Administration</h1>
+      <p class="mw-subtitle" style="font-size:1rem;margin-bottom:20px;">Create events, manage visitor QR access and slideshow links, review shared photos, and handle deletion requests securely.</p>
+      <div class="mw-card" style="padding:16px 18px;background:var(--mw-surface-alt);">
+        <div style="font-size:0.88rem;color:var(--mw-muted);">
+          Separate administrator authentication is enforced. Administrator accounts are provisioned via CLI (`bin/provision_admin.php`).
+        </div>
       </div>
+    </section>
 
-      <div class="field">
-        <label for="password">Password</label>
-        <input type="password" id="password" name="password" required autocomplete="current-password">
+    <main class="mw-card">
+      <h2 class="mw-section-title" style="font-size:1.45rem;">Administrator Login</h2>
+      <p class="mw-subtitle">Sign in with your administrator credentials.</p>
+
+      <?php if (!empty($errors)): ?>
+        <div class="mw-alert mw-alert-error" role="alert">
+          <?php echo mw_svg_icon('alert'); ?>
+          <div class="mw-alert-body">
+            <ul style="margin:0;">
+              <?php foreach ($errors as $err): ?>
+                <li><?php echo mw_escape($err); ?></li>
+              <?php endforeach; ?>
+            </ul>
+          </div>
+        </div>
+      <?php endif; ?>
+
+      <form method="post" action="login.php" novalidate>
+        <?php echo mw_csrf_input(); ?>
+
+        <div class="mw-field">
+          <label for="username" class="mw-label">Admin Username</label>
+          <input type="text" id="username" name="username" class="mw-input" value="<?php echo mw_escape($usernameInput); ?>" required autocomplete="username">
+        </div>
+
+        <div class="mw-field">
+          <label for="password" class="mw-label">Password</label>
+          <input type="password" id="password" name="password" class="mw-input" required autocomplete="current-password">
+        </div>
+
+        <button type="submit" class="mw-btn mw-btn-primary mw-btn-block">Log In as Admin</button>
+      </form>
+
+      <div style="margin-top:20px;padding-top:16px;border-top:1px solid var(--mw-border);display:flex;justify-content:space-between;font-size:0.88rem;">
+        <a href="../index.php" style="font-weight:600;">Home</a>
+        <a href="../visitor/login.php" style="font-weight:600;">Visitor Login</a>
       </div>
-
-      <button type="submit" class="btn-primary">Log In as Admin</button>
-    </form>
-
-    <div class="footer-links">
-      <a href="../index.php">Home</a>
-      &middot; <a href="../visitor/login.php">Visitor Login</a>
-    </div>
-  </main>
+    </main>
+  </div>
 </body>
 </html>
